@@ -5,7 +5,8 @@
   "description": "Browser remote for the Lysole L400 walking pad (tests and lint only; the site has no build step).",
   "scripts": {
     "test": "node --test web/test/",
-    "lint": "eslint web"
+    "lint": "eslint web",
+    "e2e": "node web/e2e/demo.e2e.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
