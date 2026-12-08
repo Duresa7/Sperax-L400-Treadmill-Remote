@@ -1,51 +1,41 @@
-# Lysole L400 walking pad: replacement remote
+# L400 Remote
 
-The 433 MHz remote is lost and the treadmill has no speed/start buttons. This project drives it over **Bluetooth LE**: first from a laptop (Python + `bleak`), then from a Waveshare ESP32-S3 5" touchscreen.
+**Lost the remote for your Lysole L400 (Sperax) walking pad?** Control it over Bluetooth instead: from your browser, or with a small touchscreen remote.
 
-Full background, device identity, RF analysis and plan: [docs/HANDOFF.md](docs/HANDOFF.md).
-FCC reference material (FCC ID 2BLEJ-L400): [docs/fcc/](docs/fcc/).
+[![CI](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/actions/workflows/ci.yml/badge.svg)](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/actions/workflows/ci.yml)
 
-## Setup (Windows)
+## Pick what you have
 
-```powershell
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-```
+| You have | What you get | Guide |
+|---|---|---|
+| **A laptop** (Chrome or Edge) or **an Android phone** (Chrome) | Remote in a web page. Nothing to install or buy. | [Use your browser](docs/setup-browser.md) |
+| **A Waveshare ESP32-S3-Touch-LCD-5B** (5" touchscreen) | A dedicated remote with big buttons. Installs from your browser in one click. | [Touchscreen remote](docs/setup-waveshare.md) |
+| **A Freenove ESP32 kit (FNK0047)** and some patience | Four physical buttons and a small LCD on a breadboard. | [Button remote](docs/setup-freenove.md) |
 
-## Step 1: recon (read-only)
+**Fastest start:** open **[duresa7.github.io/Sperax-L400-Treadmill-Remote](https://duresa7.github.io/Sperax-L400-Treadmill-Remote/)** in Chrome or Edge and press **Try demo** to see it without a treadmill.
 
-1. Close the Sperax app or turn off phone Bluetooth. The pad likely accepts only one connection and stops advertising while connected.
-2. Power-cycle the treadmill with its switch. It sleeps after about 10 minutes idle.
-3. Scan:
-   ```powershell
-   .venv\Scripts\python tools\recon_ble.py scan
-   ```
-   Likely treadmills are marked `**`. If nothing is marked, scan once with the treadmill off and once with it on, and compare the lists.
-4. Dump the GATT tree and log notifications for 30 s:
-   ```powershell
-   .venv\Scripts\python tools\recon_ble.py dump <ADDRESS> --listen 30
-   ```
-   Results are saved to `recon/gatt_<addr>_<time>.json`. Commit that file, because it is what the controller gets built from.
+## Before your first walk
 
-## Step 1b: if FTMS (0x1826) is present
+1. **Nobody on the belt** for the first test. Press START, wait for the belt to move (about 3 seconds), then press STOP.
+2. Keep the treadmill's **power switch within reach**. It is always the emergency stop.
+3. The treadmill talks to **one device at a time**. Close the Sperax app on your phone first.
 
-```powershell
-.venv\Scripts\python tools\ftms_ctl.py -v      # finds SPERAX_L400_* by name
-```
+Every remote here has a big STOP button, limits speed to the treadmill's 0.6–3.8 mph, and if Bluetooth drops while the belt is running, it shows a warning, reconnects, and sends STOP.
 
-The controller clamps speed to 0.6–3.8 mph. An **empty Enter sends STOP**, `quit` and Ctrl+C send STOP before disconnecting, and if the connection drops while the belt was commanded to run, it reconnects and sends STOP.
+## What it's been tested with
 
-**Nobody on the belt** until start and stop are verified. Keep the power switch within reach.
+| | Status |
+|---|---|
+| Lysole L400, Bluetooth name `SPERAX_L400_xxxxxx` (firmware V356, hardware V1.0.8) | The only treadmill tested |
+| Waveshare ESP32-S3-Touch-LCD-5B remote | ✅ Start, speed 0.7–3.8 mph, and stop verified on the belt |
+| Laptop, Python script (Windows 11) | ✅ Start and stop verified on the belt |
+| Browser remote (Chrome/Edge) | Demo mode tested; same logic as the touchscreen, not yet run on the belt |
+| Freenove ESP32-WROVER button remote | Builds and installs; not yet run on the belt |
 
-## Step 2: if it uses a custom service
+Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may work, but speeds could be in km/h instead of mph. Reports welcome: [open an issue](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues).
 
-Capture Sperax traffic with the Android HCI snoop log (see HANDOFF Step 2). Put raw captures in `captures/`, which is git-ignored because they can contain other devices and pairing keys.
+## For developers
 
-## Status
+How it works, the Bluetooth protocol, building the firmware, and running the tests: [docs/how-it-works.md](docs/how-it-works.md).
 
-- [x] Recon script (`tools/recon_ble.py`), tested scanning on the laptop
-- [x] FTMS controller (`tools/ftms_ctl.py`), not yet tested against the treadmill
-- [x] Treadmill found: `SPERAX_L400_70A60F`, advertises FTMS 0x1826 (see [recon/advertisement.md](recon/advertisement.md))
-- [ ] Dump GATT (confirm control point 0x2AD9 and any vendor service)
-- [ ] Verify start/stop/speed with nobody on the belt
-- [ ] ESP32-S3 port (NimBLE-Arduino + LVGL)
+Not affiliated with Lysole or Sperax. Use at your own risk.

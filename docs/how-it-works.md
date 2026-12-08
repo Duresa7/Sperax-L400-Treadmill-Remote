@@ -1,0 +1,68 @@
+# How it works (developers)
+
+The L400 speaks the standard Bluetooth **Fitness Machine Service (FTMS, 0x1826)**. No pairing and no vendor handshake are needed. Full GATT dump and notes: [recon/gatt_notes.md](../recon/gatt_notes.md). Original research and background: [HANDOFF.md](HANDOFF.md).
+
+## The protocol, as the L400 actually behaves
+
+| Step | Write to Control Point `0x2AD9` | L400 reply (indication) |
+|---|---|---|
+| 1. Enable indications on `0x2AD9` (plus notifications on `0x2ACD` data and `0x2ADA` status) | | |
+| 2. Request Control | `00` | `80 00 04` "failed", **but it's required**: without it, START is ignored |
+| 3. Start | `07` | `80 07 01`, then status `04`, about 3.5 s countdown, belt at 0.6 mph |
+| Set speed | `02 <u16 LE>` | `80 02 01` |
+| Stop | `08 01` | `80 08 01`, status `02 01`, ramps down, then status `01` |
+
+- **Speed units are 0.01 mph** on the L400 (the spec says 0.01 km/h). The Supported Speed Range reads 60–380, i.e. 0.6–3.8 mph, matching the manual.
+- Connect **by name** (`SPERAX_L400_…`): the address is a non-resolvable private one.
+- Treadmill Data (`0x2ACD`, flags `0x0486`) arrives about once a second: speed, average speed, 24-bit distance in metres, energy (unused), elapsed seconds.
+
+## The remote logic (identical everywhere)
+
+The same state machine runs in the two firmwares (`firmware/*/src/main.cpp`) and the browser ([web/ftms.js](../web/ftms.js)), where it's unit-tested:
+
+- The belt counts as **running only after the treadmill confirms START** (`80 07 01` or status `04`).
+- A target set before START (or during the countdown) is sent **once the belt is moving**.
+- Speed writes are coalesced to **one every 250 ms**; presses at the 0.6/3.8 limits send nothing.
+- The treadmill's own target (status `05`) is adopted only when we're not mid-change.
+- **Link lost while running:** show a warning, keep reconnecting, send STOP on reconnect.
+
+## Repo layout
+
+| Path | What |
+|---|---|
+| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
+| `firmware/waveshare-remote/` | Waveshare ESP32-S3-Touch-LCD-5B (LVGL + ESP32_Display_Panel + NimBLE) |
+| `firmware/esp32-remote/` | Freenove ESP32-WROVER button + LCD1602 remote (NimBLE) |
+| `tools/ftms_ctl.py` | Command-line remote (Python + bleak) |
+| `tools/recon_ble.py` | Read-only scanner / GATT dumper used for the original research |
+| `tools/build_web_firmware.py` | Merges a PlatformIO build into one image + manifest for the browser installer |
+| `recon/` | Captured advertisements, GATT dump and the first start/stop log |
+
+## Run the checks locally
+
+```powershell
+npm ci; npm run lint; npm test; npm run e2e        # browser remote (e2e needs Chrome or Edge)
+pip install -r requirements-dev.txt
+ruff check .; pytest                                # Python tools
+cd firmware\waveshare-remote; pio check; pio run    # firmware (same for esp32-remote)
+```
+
+Try the browser remote locally: `npx http-server web` (or any static server), then open `http://localhost:8080/remote.html`. Web Bluetooth needs `https://` or `localhost`.
+
+## CI
+
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push and pull request:
+
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP.
+2. **Python tools:** ruff + pytest (real packets from the L400 log).
+3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer.
+4. **On `main`:** publishes `web/` plus the freshly built firmware to GitHub Pages. That's what the install page flashes.
+
+One-time repo setting: **Settings → Pages → Source: GitHub Actions**.
+
+## Safety rules for changes
+
+- STOP must stay the biggest, always-visible control and act on touch-down.
+- Never send START, or any speed above the device range, without a user action.
+- Keep the clamp at 0.6–3.8 mph.
+- Test with nobody on the belt and the power switch within reach.
