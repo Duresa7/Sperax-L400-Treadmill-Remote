@@ -29,7 +29,8 @@ Raw dump: `gatt_2B800370A60F_20261207-192924.json`
 - **0xFAB0**: FAB1 and FAB2 write-without-response, FAB3 notify
 
 ## Verified control (2026-12-07, belt clear, log: test_start_stop_20261207.log)
-- Request Control `00` returns `80 00 04` (failed), but it is **not required**.
+- Request Control `00` returns `80 00 04` (failed), but it **is required**: without it the L400 does not act on START
+  (seen on the ESP32 remote, 2026-12-07). Send it once after subscribing, ignore the result, then START works.
 - Start `07` returns `80 07 01`. Status `04`, then Training Status `0x0E` Pre-Workout (about 3.5 s countdown), then `0x0D` Manual mode. The belt starts at raw speed 60.
 - Stop `08 01` returns `80 08 01`. Status `02 01`; speed ramps 60, 30, 0; Training Status returns to Idle. Stop while already stopped returns `04`.
 - Treadmill Data flags `0x0486`: inst speed, avg speed, distance (u24), energy (`ffff`/`ff` = n/a), elapsed s. About 1 Hz.
