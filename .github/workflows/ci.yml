@@ -84,34 +84,3 @@ jobs:
           name: firmware-${{ matrix.env }}
           path: dist/firmware
           if-no-files-found: error
-
-  pages:
-    name: Publish website + installer
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [web, python, firmware]
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: firmware-*
-          path: built-firmware
-          merge-multiple: true
-      - name: Assemble site
-        run: |
-          mkdir -p _site/firmware
-          cp web/*.html web/*.js _site/
-          cp built-firmware/* _site/firmware/
-          ls -la _site _site/firmware
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
-      - id: deploy
-        uses: actions/deploy-pages@v4
