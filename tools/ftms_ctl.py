@@ -33,6 +33,7 @@ import time
 
 from bleak import BleakClient, BleakScanner
 
+
 # ---- FTMS UUIDs -------------------------------------------------------------
 def u16(x: int) -> str:
     return f"0000{x:04x}-0000-1000-8000-00805f9b34fb"
