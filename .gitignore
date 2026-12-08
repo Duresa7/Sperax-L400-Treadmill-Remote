@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 # raw phone captures can contain other devices/pairing keys
 captures/
+.pio/
+node_modules/
+dist/
+web/firmware/
