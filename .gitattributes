@@ -1,0 +1,5 @@
+# Launchers must keep their native line endings, whatever the checkout platform.
+*.cmd     text eol=crlf
+*.ps1     text eol=crlf
+*.command text eol=lf
+*.sh      text eol=lf
