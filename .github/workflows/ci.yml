@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -84,3 +85,30 @@ jobs:
           name: firmware-${{ matrix.env }}
           path: dist/firmware
           if-no-files-found: error
+
+  bundle:
+    name: Download bundle (+ GitHub Release on v* tags)
+    needs: [web, python, firmware]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          path: built-firmware
+          merge-multiple: true
+      - name: Build L400-Remote.zip
+        run: python tools/package_release.py built-firmware dist/L400-Remote.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: L400-Remote
+          path: dist/L400-Remote.zip
+          if-no-files-found: error
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME"             dist/L400-Remote.zip built-firmware/waveshare-5b.bin built-firmware/freenove-wrover.bin             --title "L400 Remote $GITHUB_REF_NAME" --notes-file .github/release-notes.md
