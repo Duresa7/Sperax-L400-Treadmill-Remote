@@ -58,12 +58,10 @@ MPH_MIN, MPH_MAX, MPH_STEP = 0.6, 3.8, 0.1
 KMH_PER_MPH = 1.609344
 
 
-def mph_to_kmh(m: float) -> float:
-    return m * KMH_PER_MPH
-
-
-def kmh_to_mph(k: float) -> float:
-    return k / KMH_PER_MPH
+# FTMS says speed fields are 0.01 km/h, but the L400 reports Supported Speed
+# Range 0.60-3.80 (= the manual's mph range), so its firmware evidently uses
+# 0.01 mph. --units kmh switches back to spec behaviour if that proves wrong.
+RAW_PER_MPH = {"mph": 100.0, "kmh": 100.0 * KMH_PER_MPH}
 
 
 def parse_treadmill_data(b: bytes) -> dict:
@@ -85,9 +83,9 @@ def parse_treadmill_data(b: bytes) -> dict:
 
     try:
         if not flags & 0x0001:                       # bit0 clear => speed present
-            out["speed_kmh"] = take("<H") / 100
+            out["speed_raw"] = take("<H")
         if flags & 0x0002:
-            out["avg_speed_kmh"] = take("<H") / 100
+            out["avg_speed_raw"] = take("<H")
         if flags & 0x0004:
             lo, hi = take("<HB")
             out["distance_m"] = lo | (hi << 16)
@@ -117,7 +115,7 @@ def parse_treadmill_data(b: bytes) -> dict:
 
 
 class Treadmill:
-    def __init__(self, address: str, verbose: bool):
+    def __init__(self, address: str, verbose: bool, units: str = "mph"):
         self.address = address
         self.verbose = verbose
         self.client: BleakClient | None = None
@@ -126,8 +124,8 @@ class Treadmill:
         self.belt_should_run = False
         self.disconnected = asyncio.Event()
         self.cp_reply: asyncio.Future | None = None
-        self.kmh_min = mph_to_kmh(MPH_MIN)
-        self.kmh_max = mph_to_kmh(MPH_MAX)
+        self.raw_per_mph = RAW_PER_MPH[units]
+        self.mph_min, self.mph_max = MPH_MIN, MPH_MAX
         self.closing = False
 
     # -- connection ----------------------------------------------------------
@@ -166,10 +164,10 @@ class Treadmill:
 
         if SPEED_RANGE in chars:
             raw = bytes(await self.client.read_gatt_char(SPEED_RANGE))
-            lo, hi, inc = (v / 100 for v in struct.unpack_from("<HHH", raw))
-            print(f"Device speed range: {lo:.2f}-{hi:.2f} km/h step {inc:.2f}")
-            self.kmh_min = max(self.kmh_min, lo)
-            self.kmh_max = min(self.kmh_max, hi)
+            lo, hi, inc = struct.unpack_from("<HHH", raw)
+            print(f"Device speed range (raw): {lo}-{hi} step {inc}")
+            self.mph_min = max(self.mph_min, lo / self.raw_per_mph)
+            self.mph_max = min(self.mph_max, hi / self.raw_per_mph)
         if FEATURE in chars:
             raw = bytes(await self.client.read_gatt_char(FEATURE))
             print(f"Feature bits: {raw.hex(' ')}")
@@ -182,9 +180,9 @@ class Treadmill:
 
         res = await self._cp(bytes([OP_REQUEST_CONTROL]))
         if res != 1:
-            print(f"WARNING: Request Control -> {RESULT.get(res, res)}. "
-                  "Device may need a vendor unlock handshake (see ph4-walkingpad / KingSmith).")
-        print(f"Connected. Clamping to {kmh_to_mph(self.kmh_min):.1f}-{kmh_to_mph(self.kmh_max):.1f} mph.")
+            # The L400 answers 0x04 here but still accepts Start/Stop (verified 2026-12-07).
+            print(f"note: Request Control -> {RESULT.get(res, res)} (L400 does this; commands still work)")
+        print(f"Connected. Clamping to {self.mph_min:.2f}-{self.mph_max:.2f} mph.")
 
     # -- notifications -------------------------------------------------------
     def _on_cp(self, _ch, data: bytearray) -> None:
@@ -236,10 +234,11 @@ class Treadmill:
         print(f"START -> {RESULT.get(res, res)}")
 
     async def set_speed(self, mph: float) -> None:
-        kmh = min(max(mph_to_kmh(mph), self.kmh_min), self.kmh_max)
-        self.target_mph = kmh_to_mph(kmh)
-        res = await self._cp(bytes([OP_SET_SPEED]) + struct.pack("<H", round(kmh * 100)))
-        print(f"SPEED {self.target_mph:.1f} mph ({kmh:.2f} km/h) -> {RESULT.get(res, res)}")
+        mph = min(max(mph, self.mph_min), self.mph_max)
+        self.target_mph = mph
+        raw = round(mph * self.raw_per_mph)
+        res = await self._cp(bytes([OP_SET_SPEED]) + struct.pack("<H", raw))
+        print(f"SPEED {mph:.1f} mph (raw {raw}) -> {RESULT.get(res, res)}")
 
     async def emergency_reconnect_stop(self, attempts: int = 5) -> None:
         for n in range(1, attempts + 1):
@@ -260,8 +259,8 @@ class Treadmill:
         if not t:
             return "no telemetry yet"
         parts = []
-        if "speed_kmh" in t:
-            parts.append(f"{kmh_to_mph(t['speed_kmh']):.1f} mph")
+        if "speed_raw" in t:
+            parts.append(f"{t['speed_raw'] / self.raw_per_mph:.1f} mph")
         if "distance_m" in t:
             parts.append(f"{t['distance_m'] / 1609.344:.2f} mi")
         if "elapsed_s" in t:
@@ -330,7 +329,7 @@ async def repl(tm: Treadmill) -> None:
 
 
 async def main_async(args: argparse.Namespace) -> None:
-    tm = Treadmill(args.address, args.verbose)
+    tm = Treadmill(args.address, args.verbose, args.units)
     await tm.connect()
     try:
         await repl(tm)
@@ -348,6 +347,8 @@ def main() -> int:
     p.add_argument("address", nargs="?", default="SPERAX_L400",
                    help="name prefix or MAC address (default: SPERAX_L400)")
     p.add_argument("-v", "--verbose", action="store_true", help="print raw packets")
+    p.add_argument("--units", choices=("mph", "kmh"), default="mph",
+                   help="unit of the device's 0.01 speed fields (L400 appears to use mph)")
     try:
         asyncio.run(main_async(p.parse_args()))
     except KeyboardInterrupt:

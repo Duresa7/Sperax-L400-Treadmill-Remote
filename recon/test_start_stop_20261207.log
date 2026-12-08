@@ -1,0 +1,26 @@
+[  2.57] CP  -> 00 REQUEST_CONTROL
+[  2.66] CP  <- 80 00 04
+[  2.66]    REQUEST_CONTROL result=0x04
+[  2.66] CP  -> 07 START
+[  2.72] CP  <- 80 07 01
+[  2.72]    START result=0x01
+[  2.78] STATUS 04
+[  3.11] TRAIN  01 0e
+[  6.24] TRAIN  01 0d
+[  6.68] DATA   86 04 3c 00 00 00 00 00 00 00 00 ff ff ff 00 00
+[  7.19] STATUS 05 3c 00
+[  7.70] DATA   86 04 3c 00 3c 00 00 00 00 00 00 ff ff ff 01 00
+[  8.72] DATA   86 04 3c 00 3c 00 00 00 00 00 00 ff ff ff 02 00
+[  9.23] DATA   86 04 3c 00 3c 00 00 00 00 00 00 ff ff ff 03 00
+[ 10.25] DATA   86 04 3c 00 3c 00 00 00 00 00 00 ff ff ff 04 00
+[ 10.72] CP  -> 08 01 STOP
+[ 10.82] CP  <- 80 08 01
+[ 10.82]    STOP result=0x01
+[ 10.88] STATUS 02 01
+[ 11.24] DATA   86 04 1e 00 3c 00 00 00 00 00 00 ff ff ff 05 00
+[ 12.26] DATA   86 04 00 00 3c 00 00 00 00 00 00 ff ff ff 05 00
+[ 12.68] STATUS 01
+[ 12.77] TRAIN  01 01
+[ 12.83] CP  -> 08 01 STOP(again)
+[ 12.92] CP  <- 80 08 04
+[ 12.92]    STOP(again) result=0x04
