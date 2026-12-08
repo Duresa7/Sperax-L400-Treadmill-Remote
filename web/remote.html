@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>L400 Remote</title>
+<meta name="description" content="Control a Lysole L400 / Sperax walking pad from your browser over Bluetooth.">
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --text: #111827; --dim: #5b6575; --line: #dfe3ea;
+    --go: #16a34a; --stop: #dc2626; --step: #2563eb; --warn: #b45309; --ok: #15803d; --lost: #991b1b;
+    --btn-text: #ffffff; --shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1318; --card: #1a2029; --text: #f1f4f8; --dim: #8a96a8; --line: #2a323e; --warn: #f59e0b; --ok: #4ade80; --shadow: none; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 20px; margin: 0; }
+  #status { font-weight: 600; color: var(--warn); }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--stop); }
+  .spacer { flex: 1; }
+  .hbtn { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
+  .hbtn.primary { background: var(--step); border-color: var(--step); color: var(--btn-text); }
+  .hbtn:focus-visible, .big:focus-visible { outline: 3px solid var(--step); outline-offset: 2px; }
+  main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; padding: 20px; max-width: 1100px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; box-shadow: var(--shadow); position: relative; overflow: hidden; }
+  .cap { color: var(--dim); font-size: 14px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+  #speed { font-size: clamp(72px, 14vw, 140px); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; margin: 6px 0 18px; }
+  .target { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 12px; align-items: center; margin-bottom: 18px; }
+  .target .val { text-align: center; }
+  #target { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .stats > div:last-child { text-align: right; }
+  .stat { font-size: 36px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .big { font: inherit; font-weight: 800; color: var(--btn-text); border: 0; border-radius: 18px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+  .big:active { filter: brightness(.82); }
+  .big:disabled { opacity: .35; cursor: not-allowed; }
+  .step { background: var(--step); font-size: 44px; height: 110px; }
+  .controls { display: grid; grid-template-rows: auto 1fr; gap: 16px; }
+  #start { background: var(--go); font-size: 40px; height: 130px; }
+  #stop { background: var(--stop); font-size: 56px; min-height: 260px; }
+  #lost { position: absolute; inset: 0; background: var(--lost); color: #fff; padding: 28px; display: none; }
+  #lost.on { display: block; }
+  #lost h2 { font-size: 40px; margin: 0 0 12px; }
+  #lost p { font-size: 22px; margin: 0 0 10px; }
+  .note { max-width: 1100px; margin: 0 auto; padding: 0 20px 24px; color: var(--dim); font-size: 14px; }
+  .note kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; background: var(--card); }
+  #nobt { display: none; margin: 20px; padding: 16px 20px; border-radius: 12px; background: var(--card); border: 1px solid var(--stop); }
+  #nobt.on { display: block; }
+  #demoTools { display: none; } #demoTools.on { display: inline-flex; gap: 8px; }
+  @media (max-width: 760px) {
+    header { padding: 12px 16px; }
+    main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
+    .controls { grid-template-rows: auto auto; }
+    #stop { min-height: 140px; position: sticky; bottom: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+    #start { height: 96px; }
+    .step { height: 90px; }
+    .stat { font-size: 30px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>L400 Remote</h1>
+  <span id="status" role="status" aria-live="polite">Not connected</span>
+  <span class="spacer"></span>
+  <span id="demoTools"><button class="hbtn" id="dropLink" type="button">Simulate link loss</button></span>
+  <button class="hbtn primary" id="connect" type="button">Connect treadmill</button>
+  <button class="hbtn" id="demo" type="button">Try demo</button>
+  <button class="hbtn" id="disconnect" type="button" hidden>Disconnect</button>
+</header>
+
+<div id="nobt">
+  <strong>This browser can't use Bluetooth.</strong>
+  Open this page in <b>Chrome</b> or <b>Edge</b> on a laptop, or <b>Chrome on Android</b>.
+  On iPhone/iPad, use the free <b>Bluefy</b> browser app. You can still press <b>Try demo</b>.
+</div>
+
+<main>
+  <section class="card" aria-label="Readout">
+    <div class="cap">Speed (mph)</div>
+    <div id="speed">--</div>
+    <div class="target">
+      <button class="big step" id="minus" type="button" aria-label="Slower">−</button>
+      <div class="val"><div class="cap">Target</div><div id="target">0.6</div></div>
+      <button class="big step" id="plus" type="button" aria-label="Faster">+</button>
+    </div>
+    <div class="stats">
+      <div><div class="cap">Time</div><div class="stat" id="time">0:00</div></div>
+      <div><div class="cap">Distance</div><div class="stat" id="dist">0.00 mi</div></div>
+    </div>
+    <div id="lost" role="alert">
+      <h2>⚠ LINK LOST</h2>
+      <p>The belt may still be running.</p>
+      <p><b>Use the treadmill's power switch.</b></p>
+      <p>Reconnecting to send STOP…</p>
+    </div>
+  </section>
+  <section class="controls" aria-label="Controls">
+    <button class="big" id="start" type="button" disabled>START</button>
+    <button class="big" id="stop" type="button">■ STOP</button>
+  </section>
+</main>
+
+<p class="note">
+  Keys: <kbd>Space</kbd> or <kbd>Esc</kbd> = STOP · <kbd>↑</kbd> <kbd>↓</kbd> = speed. Hold + / − to change faster.
+  Speeds are mph (0.6–3.8). The treadmill's power switch is always the emergency stop: keep it within reach.
+</p>
+
+<script type="module" src="remote.js"></script>
+</body>
+</html>
