@@ -53,7 +53,7 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 ## CI
 
-[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push and pull request:
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it; tags always run. To run it by hand: Actions → CI → Run workflow.
 
 1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP.
 2. **Python tools:** ruff + pytest (real packets from the L400 log).
