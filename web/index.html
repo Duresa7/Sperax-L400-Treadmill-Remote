@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>L400 Remote</title>
+<meta name="description" content="A replacement remote for the Lysole L400 / Sperax walking pad: use your browser, or a touchscreen.">
+<style>
+  :root { --bg: #f4f6f9; --card: #fff; --text: #111827; --dim: #5b6575; --line: #dfe3ea; --acc: #2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1318; --card: #1a2029; --text: #f1f4f8; --dim: #8a96a8; --line: #2a323e; --acc: #6f9bff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 34px; margin: 0 0 6px; }
+  .lead { color: var(--dim); margin: 0 0 30px; }
+  .opts { display: grid; gap: 16px; }
+  a.opt { display: block; text-decoration: none; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; }
+  a.opt:hover, a.opt:focus-visible { border-color: var(--acc); outline: none; }
+  a.opt h2 { margin: 0 0 4px; font-size: 21px; }
+  a.opt p { margin: 0; color: var(--dim); }
+  .tag { display: inline-block; font-size: 13px; font-weight: 600; padding: 2px 9px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); margin-left: 6px; vertical-align: middle; }
+  .safety { margin-top: 30px; padding: 14px 18px; border-left: 4px solid #dc2626; background: var(--card); border-radius: 8px; }
+  footer { margin-top: 30px; color: var(--dim); font-size: 14px; }
+  footer a { color: var(--acc); }
+</style>
+</head>
+<body>
+<main>
+  <h1>L400 Remote</h1>
+  <p class="lead">Lost the remote for your Lysole L400 (Sperax) walking pad? Control it over Bluetooth instead. Pick what you have:</p>
+  <div class="opts">
+    <a class="opt" href="remote.html">
+      <h2>Use this browser <span class="tag">nothing to buy</span></h2>
+      <p>Laptop with Chrome or Edge, or an Android phone with Chrome. Open, connect, done.</p>
+    </a>
+    <a class="opt" href="install.html">
+      <h2>Install on a touchscreen <span class="tag">Waveshare 5" screen</span></h2>
+      <p>A dedicated 5" remote with big buttons. Plug it into this computer and click Install.</p>
+    </a>
+    <a class="opt" href="https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/blob/main/docs/setup-freenove.md">
+      <h2>Build a button remote <span class="tag">Freenove ESP32 kit · advanced</span></h2>
+      <p>Four physical buttons and a small LCD on a breadboard. Step-by-step wiring guide.</p>
+    </a>
+  </div>
+  <p class="safety"><b>Safety:</b> test START and STOP with nobody on the belt first. The treadmill's own power switch is always the emergency stop.</p>
+  <footer>Open source: <a href="https://github.com/Duresa7/Sperax-L400-Treadmill-Remote">github.com/Duresa7/Sperax-L400-Treadmill-Remote</a>. Not affiliated with Lysole or Sperax.</footer>
+</main>
+</body>
+</html>

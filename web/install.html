@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Install L400 Remote</title>
+<meta name="description" content="Install the L400 remote firmware on a Waveshare ESP32-S3 5-inch touchscreen from your browser.">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.5.2/dist/web/install-button.js?module"></script>
+<style>
+  :root { --bg: #f4f6f9; --card: #fff; --text: #111827; --dim: #5b6575; --line: #dfe3ea; --acc: #2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0f1318; --card: #1a2029; --text: #f1f4f8; --dim: #8a96a8; --line: #2a323e; --acc: #6f9bff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 36px 20px 60px; }
+  h1 { font-size: 30px; margin: 0 0 18px; }
+  h2 { font-size: 21px; margin: 0 0 10px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-bottom: 18px; }
+  ol { padding-left: 22px; margin: 0 0 16px; }
+  li { margin-bottom: 6px; }
+  .dim { color: var(--dim); font-size: 15px; }
+  a { color: var(--acc); }
+  esp-web-install-button button[slot="activate"] { font: inherit; font-weight: 700; font-size: 18px; padding: 12px 22px; border: 0; border-radius: 12px; background: var(--acc); color: #fff; cursor: pointer; }
+  .warn { color: #dc2626; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Install the remote on a touchscreen</h1>
+
+  <section class="card">
+    <h2>Waveshare ESP32-S3-Touch-LCD-5B <span class="dim">(5", 1024×600)</span></h2>
+    <ol>
+      <li>Use <b>Chrome</b> or <b>Edge</b> on a computer.</li>
+      <li>Plug the screen into this computer with a USB-C <b>data</b> cable.</li>
+      <li>Click <b>Install</b>, pick the port that appears (often "USB JTAG/serial debug unit" or "USB Serial Device"), and confirm.</li>
+      <li>Wait about a minute. When it says done, unplug it and power it from any USB charger.</li>
+    </ol>
+    <esp-web-install-button manifest="firmware/waveshare-5b.json">
+      <button slot="activate">Install on Waveshare 5B</button>
+      <span slot="unsupported" class="warn">This browser can't install firmware. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed" class="warn">Open this page over https (the GitHub Pages link).</span>
+    </esp-web-install-button>
+    <p class="dim">No port shows up? Try another cable (some only charge). Still nothing: if your board has a <b>BOOT</b> button, hold it while plugging the cable in, then try again.
+    This replaces the demo that came on the screen.</p>
+  </section>
+
+  <section class="card">
+    <h2>Freenove ESP32-WROVER kit <span class="dim">(button remote, advanced)</span></h2>
+    <p>Wire it first with the <a href="https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/blob/main/docs/setup-freenove.md">wiring guide</a>, then install:</p>
+    <esp-web-install-button manifest="firmware/freenove-wrover.json">
+      <button slot="activate">Install on Freenove ESP32</button>
+      <span slot="unsupported" class="warn">This browser can't install firmware. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed" class="warn">Open this page over https (the GitHub Pages link).</span>
+    </esp-web-install-button>
+    <p class="dim">Windows may need the CH340 USB driver for this board.</p>
+  </section>
+
+  <section class="card">
+    <h2>After installing</h2>
+    <ol>
+      <li>Turn the treadmill on. Close the Sperax app on your phone: the treadmill only talks to one device at a time.</li>
+      <li>The screen shows <b>Connected</b> within a few seconds.</li>
+      <li>With nobody on the belt, test <b>START</b> (about 3 s countdown) and <b>STOP</b>.</li>
+    </ol>
+    <p class="dim"><a href="index.html">← Back</a></p>
+  </section>
+</main>
+</body>
+</html>
