@@ -1,0 +1,434 @@
+// L400 walking pad BLE remote - Waveshare ESP32-S3-Touch-LCD-5B (5" 1024x600 touch)
+//
+// Same FTMS logic as firmware/esp32-remote (start/stop verified on the L400 2026-12-07):
+//   START = 07, STOP = 08 01, SET SPEED = 02 <u16 LE, 0.01 mph on the L400>
+// Request Control (00) is sent once after connecting, exactly like the verified PC sequence:
+// the L400 answers "failed" (04) but then obeys START. Without it, START is not acted on.
+//
+// Screen: STOP is the biggest button and is always visible. START, SPEED -/+ (hold to
+// repeat), live speed / target / time / distance. If the link drops while the belt runs,
+// a red warning covers the readout; the remote reconnects and immediately sends STOP.
+//
+// Threads: LVGL runs in its own task (lvgl_v8_port). Touch callbacks only queue requests;
+// loop() does all BLE work and pushes state to the screen under the LVGL lock.
+//
+// Serial (115200) also accepts: g=start  s=stop  +  -
+
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+#include <atomic>
+#include <esp_display_panel.hpp>
+#include <lvgl.h>
+#include "lvgl_v8_port.h"
+
+using namespace esp_panel::drivers;
+using namespace esp_panel::board;
+
+// ---------------- Treadmill ----------------
+static const char *NAME_PREFIX = "SPERAX_L400";
+static const NimBLEUUID UUID_FTMS((uint16_t)0x1826);
+static const NimBLEUUID UUID_DATA((uint16_t)0x2ACD);
+static const NimBLEUUID UUID_CP((uint16_t)0x2AD9);
+static const NimBLEUUID UUID_STATUS((uint16_t)0x2ADA);
+static const NimBLEUUID UUID_TRAINING((uint16_t)0x2AD3);
+
+static const uint16_t RAW_MIN = 60, RAW_MAX = 380, RAW_STEP = 10;  // 0.01 mph
+
+// ---------------- State (written from BLE callbacks) ----------------
+static NimBLEClient *client = nullptr;
+static NimBLERemoteCharacteristic *chCP = nullptr;
+static volatile bool connected = false;
+static volatile bool running = false;  // belt started/starting per machine status
+static volatile bool lostWhileRunning = false;
+static volatile uint16_t speedRaw = 0;
+static volatile uint32_t distanceM = 0;
+static volatile uint16_t elapsedS = 0;
+static volatile uint16_t devTarget = 0;  // from Machine Status 0x05
+static volatile bool devTargetNew = false;
+static volatile int refusedOp = -1, refusedCode = 0;  // last CP command the treadmill refused
+static volatile uint32_t refusedAt = 0;
+
+static uint16_t targetRaw = RAW_MIN;
+static bool speedDirty = false;        // target changed, needs sending
+static bool applyTargetOnRun = false;  // send preset once the belt is moving
+static uint32_t lastSpeedSendMs = 0, lastUserSpeedMs = 0;
+
+// ---------------- Requests from the touch screen (LVGL task -> loop) ----------------
+static std::atomic<bool> reqStop{false}, reqStart{false};
+static std::atomic<int> reqSteps{0};
+
+// ---------------- BLE callbacks ----------------
+class ClientCB : public NimBLEClientCallbacks {
+  void onDisconnect(NimBLEClient *c, int reason) override {
+    connected = false;
+    chCP = nullptr;
+    if (running) lostWhileRunning = true;
+    Serial.printf("!! BLE disconnected (reason %d)%s\n", reason,
+                  running ? " WHILE RUNNING - will reconnect and STOP" : "");
+  }
+};
+static ClientCB clientCB;
+
+static void onCP(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+  if (n >= 3 && d[0] == 0x80) {
+    if (d[1] == 0x08 && d[2] == 0x04) running = false;  // STOP rejected = already stopped
+    if (d[1] == 0x07) running = d[2] == 0x01;            // START confirmed (or refused)
+    if (d[2] != 0x01 && d[1] != 0x00 && !(d[1] == 0x08 && d[2] == 0x04)) {
+      refusedOp = d[1]; refusedCode = d[2]; refusedAt = millis();
+    }
+    Serial.printf("   CP reply op=0x%02X result=0x%02X%s\n", d[1], d[2], d[2] == 1 ? " ok" : "");
+  }
+}
+
+static void onStatus(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+  if (!n) return;
+  switch (d[0]) {
+    case 0x04: running = true; break;                         // started by user
+    case 0x01: case 0x02: case 0x03: running = false; break;  // reset / stopped / safety key
+    case 0x05:                                                // target speed changed (u16)
+      if (n >= 3) { devTarget = d[1] | (d[2] << 8); devTargetNew = true; }
+      break;
+  }
+  Serial.printf("   status 0x%02X -> %s\n", d[0], running ? "RUNNING" : "STOPPED");
+}
+
+static void onData(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+  if (n < 2) return;
+  uint16_t flags = d[0] | (d[1] << 8);
+  size_t i = 2;
+  auto has = [&](size_t k) { return i + k <= n; };
+  if (!(flags & 0x0001)) { if (!has(2)) return; speedRaw = d[i] | (d[i + 1] << 8); i += 2; }
+  if (flags & 0x0002) i += 2;  // average speed
+  if (flags & 0x0004) { if (!has(3)) return; distanceM = d[i] | (d[i + 1] << 8) | (d[i + 2] << 16); i += 3; }
+  if (flags & 0x0008) i += 4;  // incline + ramp
+  if (flags & 0x0010) i += 4;  // elevation gain
+  if (flags & 0x0020) i += 1;  // inst pace
+  if (flags & 0x0040) i += 1;  // avg pace
+  if (flags & 0x0080) i += 5;  // energy
+  if (flags & 0x0100) i += 1;  // heart rate
+  if (flags & 0x0200) i += 1;  // METs
+  if (flags & 0x0400) { if (!has(2)) return; elapsedS = d[i] | (d[i + 1] << 8); i += 2; }
+}
+
+// ---------------- Connection ----------------
+static bool connectTreadmill() {
+  NimBLEScan *scan = NimBLEDevice::getScan();
+  scan->setActiveScan(true);
+  scan->setInterval(100);
+  scan->setWindow(99);
+  NimBLEScanResults res = scan->getResults(1500, false);
+  const NimBLEAdvertisedDevice *found = nullptr;
+  for (int i = 0; i < res.getCount(); i++) {
+    const NimBLEAdvertisedDevice *d = res.getDevice(i);
+    if (d->getName().rfind(NAME_PREFIX, 0) == 0) { found = d; break; }
+  }
+  if (!found) {
+    static uint32_t lastLog = 0;
+    if (millis() - lastLog > 10000) {
+      lastLog = millis();
+      Serial.printf("Searching for %s... (%d BLE devices in range)\n", NAME_PREFIX, res.getCount());
+    }
+    return false;
+  }
+  Serial.printf("Found %s (%s), connecting...\n", found->getName().c_str(),
+                found->getAddress().toString().c_str());
+
+  if (!client) {
+    client = NimBLEDevice::createClient();
+    client->setClientCallbacks(&clientCB, false);
+    client->setConnectTimeout(5000);
+  }
+  if (!client->connect(found)) { Serial.println("connect failed"); return false; }
+
+  NimBLERemoteService *svc = client->getService(UUID_FTMS);
+  NimBLERemoteCharacteristic *cp = svc ? svc->getCharacteristic(UUID_CP) : nullptr;
+  if (!cp || !cp->subscribe(false, onCP)) {  // indications must be on before CP writes
+    Serial.println("no FTMS control point?");
+    client->disconnect();
+    return false;
+  }
+  if (auto *c = svc->getCharacteristic(UUID_DATA)) c->subscribe(true, onData);
+  if (auto *c = svc->getCharacteristic(UUID_STATUS)) c->subscribe(true, onStatus);
+  // Learn whether the belt is already active (Training Status 0x01 = Idle).
+  if (auto *c = svc->getCharacteristic(UUID_TRAINING)) {
+    NimBLEAttValue v = c->readValue();
+    if (v.size() >= 2) {
+      running = v.data()[1] != 0x01;
+      Serial.printf("Training status 0x%02X -> %s\n", v.data()[1], running ? "belt active" : "idle");
+    }
+  }
+  // Take control the way the PC did (the L400 replies 80 00 04 but needs this before START).
+  const uint8_t rc[] = {0x00};
+  cp->writeValue(rc, sizeof rc, true);
+  delay(100);
+  chCP = cp;
+  connected = true;
+  Serial.println("Connected.");
+  return true;
+}
+
+// ---------------- Commands ----------------
+static bool cpWrite(const uint8_t *p, size_t n, const char *label) {
+  NimBLERemoteCharacteristic *cp = chCP;
+  if (!connected || !cp) { Serial.printf("CP %s: not connected\n", label); return false; }
+  bool ok = cp->writeValue(p, n, true);
+  Serial.printf("CP -> %s %s\n", label, ok ? "" : "WRITE FAILED");
+  return ok;
+}
+static void cmdStop() {
+  const uint8_t p[] = {0x08, 0x01};
+  cpWrite(p, sizeof p, "STOP");
+  speedDirty = applyTargetOnRun = false;
+}
+static void cmdStart() {
+  const uint8_t p[] = {0x07};
+  if (cpWrite(p, sizeof p, "START")) {  // running is set when the treadmill confirms
+    speedRaw = 0;  // drop stale telemetry from the previous run
+    elapsedS = 0;
+    distanceM = 0;
+    applyTargetOnRun = targetRaw != RAW_MIN;
+  }
+}
+static void sendSpeed() {
+  const uint8_t p[] = {0x02, (uint8_t)(targetRaw & 0xFF), (uint8_t)(targetRaw >> 8)};
+  char label[24];
+  snprintf(label, sizeof label, "SPEED %d.%d", targetRaw / 100, (targetRaw % 100) / 10);
+  cpWrite(p, sizeof p, label);
+}
+static void adjustSpeed(int dir) {
+  int t = (int)targetRaw + dir * RAW_STEP;
+  uint16_t nt = (uint16_t)constrain(t, (int)RAW_MIN, (int)RAW_MAX);
+  if (nt == targetRaw) return;  // already at the limit: nothing to send
+  targetRaw = nt;
+  lastUserSpeedMs = millis();
+  // Belt moving: send now. Countdown or stopped: keep as a preset, applied once it moves.
+  if (running && speedRaw >= RAW_MIN) speedDirty = true;
+  else if (running) applyTargetOnRun = true;
+}
+
+// ---------------- Screen ----------------
+static const lv_color_t C_BG = lv_color_hex(0x0f1318), C_PANEL = lv_color_hex(0x1a2029),
+                        C_DIM = lv_color_hex(0x8a96a8), C_TEXT = lv_color_hex(0xf1f4f8),
+                        C_GO = lv_color_hex(0x16a34a), C_STOP = lv_color_hex(0xdc2626),
+                        C_STEP = lv_color_hex(0x2563eb), C_WARN = lv_color_hex(0xf59e0b),
+                        C_OK = lv_color_hex(0x4ade80), C_LOST = lv_color_hex(0x991b1b);
+
+static lv_obj_t *uiStatus, *uiSpeed, *uiTarget, *uiTime, *uiDist, *uiStart, *uiStartLbl, *uiBanner;
+
+static lv_obj_t *label(lv_obj_t *parent, const char *txt, const lv_font_t *f, lv_color_t c) {
+  lv_obj_t *l = lv_label_create(parent);
+  lv_label_set_text(l, txt);
+  lv_obj_set_style_text_font(l, f, 0);
+  lv_obj_set_style_text_color(l, c, 0);
+  return l;
+}
+static lv_obj_t *button(int x, int y, int w, int h, lv_color_t c, const char *txt, lv_event_cb_t cb,
+                        void *user = nullptr, lv_obj_t **lblOut = nullptr) {
+  lv_obj_t *b = lv_btn_create(lv_scr_act());
+  lv_obj_set_pos(b, x, y);
+  lv_obj_set_size(b, w, h);
+  lv_obj_set_style_radius(b, 20, 0);
+  lv_obj_set_style_shadow_width(b, 0, 0);
+  lv_obj_set_style_bg_color(b, c, 0);
+  lv_obj_set_style_bg_color(b, lv_color_darken(c, LV_OPA_40), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(b, LV_OPA_30, LV_STATE_DISABLED);
+  lv_obj_t *l = label(b, txt, &lv_font_montserrat_48, lv_color_white());
+  lv_obj_center(l);
+  lv_obj_add_event_cb(b, cb, LV_EVENT_ALL, user);
+  if (lblOut) *lblOut = l;
+  return b;
+}
+
+// STOP fires on touch-down (fastest); START needs a full tap (press + release on the button).
+static void onStopEv(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_PRESSED) reqStop = true;
+}
+static void onStartEv(lv_event_t *e) {
+  if (lv_event_get_code(e) == LV_EVENT_CLICKED) reqStart = true;
+}
+static void onStepEv(lv_event_t *e) {
+  lv_event_code_t c = lv_event_get_code(e);
+  if (c == LV_EVENT_PRESSED || c == LV_EVENT_LONG_PRESSED_REPEAT) reqSteps += (int)(intptr_t)lv_event_get_user_data(e);
+}
+
+static void buildUi() {
+  lv_obj_t *scr = lv_scr_act();
+  lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_style_bg_color(scr, C_BG, 0);
+
+  lv_obj_t *hdr = lv_obj_create(scr);
+  lv_obj_set_pos(hdr, 0, 0);
+  lv_obj_set_size(hdr, 1024, 64);
+  lv_obj_set_style_radius(hdr, 0, 0);
+  lv_obj_set_style_border_width(hdr, 0, 0);
+  lv_obj_set_style_bg_color(hdr, C_PANEL, 0);
+  lv_obj_clear_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_align(label(hdr, "L400 Remote", &lv_font_montserrat_28, C_TEXT), LV_ALIGN_LEFT_MID, 8, 0);
+  uiStatus = label(hdr, "Searching for L400...", &lv_font_montserrat_24, C_WARN);
+  lv_obj_align(uiStatus, LV_ALIGN_RIGHT_MID, -8, 0);
+
+  // Left: readout + speed controls
+  lv_obj_set_pos(label(scr, "SPEED  mph", &lv_font_montserrat_20, C_DIM), 40, 88);
+  uiSpeed = label(scr, "--", &lv_font_montserrat_48, C_TEXT);
+  lv_obj_set_style_transform_pivot_x(uiSpeed, 0, 0);
+  lv_obj_set_style_transform_pivot_y(uiSpeed, 0, 0);
+  lv_obj_set_style_transform_zoom(uiSpeed, 512, 0);  // 2x: the largest built-in font is 48 px
+  lv_obj_set_pos(uiSpeed, 40, 116);
+
+  button(40, 262, 170, 130, C_STEP, LV_SYMBOL_MINUS, onStepEv, (void *)(intptr_t)-1);
+  button(454, 262, 170, 130, C_STEP, LV_SYMBOL_PLUS, onStepEv, (void *)(intptr_t)+1);
+  lv_obj_t *t = label(scr, "TARGET", &lv_font_montserrat_20, C_DIM);
+  lv_obj_align(t, LV_ALIGN_TOP_LEFT, 332 - 36, 276);
+  uiTarget = label(scr, "0.6", &lv_font_montserrat_48, C_TEXT);
+  lv_obj_set_width(uiTarget, 240);
+  lv_obj_set_style_text_align(uiTarget, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(uiTarget, 212, 314);
+
+  lv_obj_set_pos(label(scr, "TIME", &lv_font_montserrat_20, C_DIM), 40, 430);
+  uiTime = label(scr, "0:00", &lv_font_montserrat_48, C_TEXT);
+  lv_obj_set_pos(uiTime, 40, 460);
+  lv_obj_set_pos(label(scr, "DISTANCE", &lv_font_montserrat_20, C_DIM), 340, 430);
+  uiDist = label(scr, "0.00 mi", &lv_font_montserrat_48, C_TEXT);
+  lv_obj_set_pos(uiDist, 340, 460);
+
+  // Right: START, and STOP as the biggest target on the screen
+  uiStart = button(664, 84, 336, 150, C_GO, "START", onStartEv, nullptr, &uiStartLbl);
+  button(664, 250, 336, 326, C_STOP, LV_SYMBOL_STOP "  STOP", onStopEv);
+
+  // Link lost mid-run: covers the readout, leaves STOP visible
+  uiBanner = lv_obj_create(scr);
+  lv_obj_set_pos(uiBanner, 0, 64);
+  lv_obj_set_size(uiBanner, 648, 536);
+  lv_obj_set_style_radius(uiBanner, 0, 0);
+  lv_obj_set_style_border_width(uiBanner, 0, 0);
+  lv_obj_set_style_bg_color(uiBanner, C_LOST, 0);
+  lv_obj_clear_flag(uiBanner, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_align(label(uiBanner, LV_SYMBOL_WARNING " LINK LOST", &lv_font_montserrat_48, lv_color_white()),
+               LV_ALIGN_TOP_LEFT, 16, 40);
+  lv_obj_t *msg = label(uiBanner,
+                        "The belt may still be running.\n"
+                        "Use the treadmill's power switch.\n\n"
+                        "Reconnecting to send STOP...",
+                        &lv_font_montserrat_32, lv_color_white());
+  lv_obj_align(msg, LV_ALIGN_TOP_LEFT, 16, 140);
+  lv_obj_add_flag(uiBanner, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void fmtMph(char *b, size_t n, uint16_t raw) { snprintf(b, n, "%d.%d", raw / 100, (raw % 100) / 10); }
+
+static void updateUi(uint32_t now) {
+  static uint32_t last = 0;
+  if (now - last < 150) return;
+  last = now;
+  static char prev[5][32];
+  auto set = [](int i, lv_obj_t *o, const char *s) {
+    if (strcmp(prev[i], s)) { strlcpy(prev[i], s, sizeof prev[i]); lv_label_set_text(o, s); }
+  };
+  char b[32];
+  bool conn = connected, run = running, lost = lostWhileRunning && !conn;
+
+  lvgl_port_lock(-1);
+  bool refused = conn && refusedOp >= 0 && now - refusedAt < 6000;
+  if (!conn) set(0, uiStatus, lost ? "LINK LOST" : "Searching for L400...");
+  else if (refused) {
+    snprintf(b, sizeof b, "Treadmill refused %s (0x%02X)",
+             refusedOp == 0x07 ? "START" : refusedOp == 0x02 ? "SPEED" : refusedOp == 0x08 ? "STOP" : "cmd", refusedCode);
+    set(0, uiStatus, b);
+  } else set(0, uiStatus, run ? "Connected  -  running" : "Connected");
+  lv_obj_set_style_text_color(uiStatus, !conn ? (lost ? C_STOP : C_WARN) : refused ? C_WARN : C_OK, 0);
+
+  if (conn) fmtMph(b, sizeof b, speedRaw); else strlcpy(b, "--", sizeof b);
+  set(1, uiSpeed, b);
+  fmtMph(b, sizeof b, targetRaw);
+  set(2, uiTarget, b);
+  uint16_t el = elapsedS;
+  snprintf(b, sizeof b, "%d:%02d", el / 60, el % 60);
+  set(3, uiTime, b);
+  uint32_t hm = (uint32_t)(distanceM * 100UL / 1609UL);  // hundredths of a mile
+  snprintf(b, sizeof b, "%lu.%02lu mi", (unsigned long)(hm / 100), (unsigned long)(hm % 100));
+  set(4, uiDist, b);
+
+  if (conn && !run) lv_obj_clear_state(uiStart, LV_STATE_DISABLED);
+  else lv_obj_add_state(uiStart, LV_STATE_DISABLED);
+  lv_label_set_text(uiStartLbl, run ? "RUNNING" : "START");
+  if (lost) lv_obj_clear_flag(uiBanner, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(uiBanner, LV_OBJ_FLAG_HIDDEN);
+  lvgl_port_unlock();
+}
+
+// ---------------- Setup / loop ----------------
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\nL400 BLE remote (Waveshare 5B)");
+
+  Board *board = new Board();
+  board->init();
+  if (!board->begin()) Serial.println("!! display init failed");
+  lvgl_port_init(board->getLCD(), board->getTouch());
+  lvgl_port_lock(-1);
+  buildUi();
+  lvgl_port_unlock();
+
+  NimBLEDevice::init("L400-Remote");
+}
+
+void loop() {
+  uint32_t now = millis();
+  int serialCmd = Serial.available() ? Serial.read() : -1;
+  bool stop = reqStop.exchange(false) || serialCmd == 's';
+  bool start = reqStart.exchange(false) || serialCmd == 'g';
+  int steps = reqSteps.exchange(0) + (serialCmd == '+') - (serialCmd == '-');
+
+  if (!connected) {
+    // STOP has nothing to talk to yet; a belt lost mid-run is stopped as soon as we reconnect.
+    for (; steps > 0; steps--) adjustSpeed(+1);  // presets still work offline
+    for (; steps < 0; steps++) adjustSpeed(-1);
+    updateUi(now);
+    static uint32_t lastTry = 0;
+    if (now - lastTry > 500) {
+      if (connectTreadmill() && lostWhileRunning) {
+        Serial.println("Reconnected after losing link mid-run -> STOP");
+        cmdStop();
+        lostWhileRunning = false;
+      }
+      lastTry = millis();
+    }
+    return;
+  }
+
+  // Inputs: STOP first, always; it also cancels anything queued with it.
+  if (stop) {
+    cmdStop();
+  } else if (start) {
+    if (!running) cmdStart();
+  } else {
+    for (; steps > 0; steps--) adjustSpeed(+1);
+    for (; steps < 0; steps++) adjustSpeed(-1);
+  }
+
+  // Adopt the treadmill's own target (e.g. changed from the app), but never while
+  // our own change is in flight - a stale 0x05 must not undo the user's presses.
+  if (devTargetNew) {
+    devTargetNew = false;
+    uint16_t t = devTarget;
+    if (!speedDirty && !applyTargetOnRun && now - lastUserSpeedMs > 1500 &&
+        now - lastSpeedSendMs > 1500 && t >= RAW_MIN && t <= RAW_MAX)
+      targetRaw = t;
+  }
+  uint16_t sp = speedRaw;
+  // Apply a preset chosen while stopped once the belt is moving after the countdown.
+  if (running && applyTargetOnRun && sp >= RAW_MIN) {
+    applyTargetOnRun = false;
+    speedDirty = targetRaw != sp;
+  }
+  // Coalesce rapid +/- presses into at most one write every 250 ms.
+  if (speedDirty && now - lastSpeedSendMs > 250) {
+    speedDirty = false;
+    lastSpeedSendMs = now;
+    sendSpeed();
+  }
+
+  updateUi(now);
+  delay(5);
+}
