@@ -1,10 +1,23 @@
 name: CI
 
 on:
+  # Changes that only touch docs, notes or issue forms skip CI. Tag pushes
+  # always run (GitHub doesn't apply path filters to tags), so releases build.
+  # launcher/README.txt isn't listed: it ships inside the zip.
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "recon/**"
+      - ".github/ISSUE_TEMPLATE/**"
   pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "recon/**"
+      - ".github/ISSUE_TEMPLATE/**"
   workflow_dispatch:
 
 permissions:
