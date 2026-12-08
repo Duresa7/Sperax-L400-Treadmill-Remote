@@ -1,0 +1,96 @@
+name: Does it work with my treadmill?
+description: Tell us how the remote worked with your walking pad, good or bad.
+title: "[Treadmill] "
+labels: ["treadmill report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying it! Every report, good or bad, tells the next person whether it will work for them.
+
+        **Safety first:** test with nobody on the belt, and keep the treadmill's power switch within reach.
+
+  - type: input
+    id: model
+    attributes:
+      label: Treadmill brand and model
+      placeholder: Lysole L400
+    validations:
+      required: true
+
+  - type: input
+    id: bluetooth-name
+    attributes:
+      label: Bluetooth name
+      description: Shown in the list that appears when you press Connect. You can replace the last 6 characters with xxxxxx. If the remote never found your treadmill, write "not found".
+      placeholder: SPERAX_L400_xxxxxx
+    validations:
+      required: true
+
+  - type: dropdown
+    id: remote
+    attributes:
+      label: Which remote did you use?
+      multiple: true
+      options:
+        - Computer (browser remote)
+        - Waveshare touchscreen
+        - Freenove button remote
+        - Python script (ftms_ctl.py)
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked?
+      description: Tick everything that worked. Leave the rest unticked.
+      options:
+        - label: It found and connected to the treadmill
+        - label: START made the belt move
+        - label: "+ and − changed the belt's speed"
+        - label: STOP stopped the belt
+
+  - type: input
+    id: display-speed
+    attributes:
+      label: Speed on the treadmill's own display
+      description: Once the belt is moving, set the remote to 2.0. What number and unit does the treadmill's display show? Skip this if you couldn't check.
+      placeholder: 2.0 mph
+
+  - type: input
+    id: country
+    attributes:
+      label: Country where you bought it
+      description: Treadmills sold in different countries may use mph or km/h.
+      placeholder: United States
+
+  - type: input
+    id: firmware
+    attributes:
+      label: Treadmill firmware version (optional)
+      description: "Most people can skip this. With the free nRF Connect phone app: connect to the treadmill, open Device Information, and copy Firmware Revision."
+      placeholder: V356
+
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: Anything that didn't work, and any message the remote showed, for example "Treadmill refused START (0x…)".
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: |
+        Browser remote: press F12, open Console, and copy the lines that start with [L400].
+        Touchscreen or button remote: the USB serial output at 115200, if you have it.
+      render: text
+
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: I tested with nobody on the belt
+          required: true
