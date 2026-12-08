@@ -1,0 +1,145 @@
+// Run: node --test web/test/
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cmd, parseTreadmillData, parseCpReply, fmtMph, fmtMiles, fmtTime, Remote, SimTreadmill, RAW_MAX } from '../ftms.js';
+
+const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
+
+function harness(start = 0) {
+  let t = start;
+  const sent = [];
+  const r = new Remote({ write: async (b, label) => { sent.push(label); return true; }, now: () => t });
+  return { r, sent, advance: ms => { t += ms; } };
+}
+
+test('command bytes match the verified L400 sequence', () => {
+  assert.deepEqual([...cmd.requestControl()], [0x00]);
+  assert.deepEqual([...cmd.start()], [0x07]);
+  assert.deepEqual([...cmd.stop()], [0x08, 0x01]);
+  assert.deepEqual([...cmd.speed(300)], [0x02, 0x2c, 0x01]);
+});
+
+test('parses a real Treadmill Data packet from the L400 log', () => {
+  // recon/test_start_stop_20261207.log: 0.6 mph, 4 s elapsed
+  assert.deepEqual(parseTreadmillData(bytes('86 04 3c 00 3c 00 00 00 00 00 00 ff ff ff 04 00')), { speedRaw: 60, distanceM: 0, elapsedS: 4 });
+  assert.deepEqual(parseTreadmillData(bytes('86 04 1e 00')), { speedRaw: 30 });   // truncated: keeps what it has
+  assert.equal(parseTreadmillData(bytes('86')), null);
+});
+
+test('parses control point replies', () => {
+  assert.deepEqual(parseCpReply(bytes('80 07 01')), { op: 7, result: 1 });
+  assert.equal(parseCpReply(bytes('12 34')), null);
+});
+
+test('formatting', () => {
+  assert.equal(fmtMph(380), '3.8');
+  assert.equal(fmtMph(65), '0.6');
+  assert.equal(fmtTime(125), '2:05');
+  assert.equal(fmtMiles(1609), '1.00');
+});
+
+test('START only counts as running once the treadmill confirms it', async () => {
+  const { r } = harness();
+  await r.onConnected(true);
+  await r.start();
+  assert.equal(r.running, false);
+  r.onCp(bytes('80 07 05'));                 // refused (e.g. no Request Control)
+  assert.equal(r.running, false);
+  assert.match(r.statusText(), /refused START/);
+  r.onCp(bytes('80 07 01'));
+  assert.equal(r.running, true);
+});
+
+test('a preset chosen while stopped is sent once the belt moves', async () => {
+  const { r, sent, advance } = harness();
+  await r.onConnected(true);
+  for (let i = 0; i < 24; i++) r.adjust(+1);  // 0.6 -> 3.0
+  assert.equal(r.target, 300);
+  await r.start();
+  r.onCp(bytes('80 07 01')); r.onStatus(bytes('04'));
+  r.onData(bytes('86 04 00 00 00 00 00 00 00 00 00 ff ff ff 00 00'));   // countdown: belt still
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['START']);
+  r.onData(bytes('86 04 3c 00 3c 00 00 00 00 00 00 ff ff ff 01 00'));   // moving at 0.6
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['START', 'SPEED 3.0']);
+});
+
+test('rapid presses are coalesced into one write per 250 ms', async () => {
+  const { r, sent, advance } = harness();
+  await r.onConnected(false);
+  r.onData(bytes('86 04 64 00'));            // running at 1.0
+  r.target = 100;
+  r.adjust(+1); r.adjust(+1); r.adjust(+1);
+  advance(300); await r.tick();
+  r.adjust(+1);
+  advance(100); await r.tick();              // too soon: held back
+  advance(200); await r.tick();
+  assert.deepEqual(sent, ['SPEED 1.3', 'SPEED 1.4']);
+});
+
+test('nothing is sent when + is pressed at the 3.8 mph limit', async () => {
+  const { r, sent, advance } = harness();
+  await r.onConnected(false);
+  r.onData(bytes('86 04 7c 01'));
+  r.target = RAW_MAX;
+  r.adjust(+1);
+  advance(1000); await r.tick();
+  assert.equal(r.target, RAW_MAX);
+  assert.deepEqual(sent, []);
+});
+
+test('losing the link mid-run sends STOP as soon as it reconnects', async () => {
+  const { r, sent } = harness();
+  await r.onConnected(false);                // belt already running
+  r.onDisconnected();
+  assert.equal(r.lost, true);
+  assert.equal(r.statusText(), 'LINK LOST');
+  await r.onConnected(false);
+  assert.deepEqual(sent, ['STOP']);
+  assert.equal(r.lost, false);
+});
+
+test("the treadmill's own target is adopted only when we are not changing it", async () => {
+  const { r, advance } = harness();
+  await r.onConnected(false);
+  r.onData(bytes('86 04 64 00'));
+  r.adjust(+1);                               // our change in flight
+  r.onStatus(bytes('05 c8 00'));              // treadmill says 2.0
+  await r.tick();
+  assert.equal(r.target, 70);
+  advance(2000); await r.tick();
+  r.onStatus(bytes('05 c8 00'));
+  await r.tick();
+  assert.equal(r.target, 200);
+});
+
+test('end to end against the simulated treadmill', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let sim;
+  const r = new Remote({ write: async b => { sim.write(b); return true; } });
+  sim = new SimTreadmill({ onCp: b => r.onCp(b), onStatus: b => r.onStatus(b), onData: b => r.onData(b) });
+  const run = async ms => { for (let i = 0; i < ms / 50; i++) { t.mock.timers.tick(50); await r.tick(); } };
+
+  await r.onConnected(sim.trainingIdle());
+  await r.start();                            // no Request Control yet: refused, like the real L400
+  await run(200);
+  assert.equal(r.running, false);
+
+  sim.write(cmd.requestControl());
+  await run(200);
+  await r.start();
+  await run(5000);
+  assert.equal(r.running, true);
+  assert.ok(r.speedRaw >= 60, `belt should be moving, got ${r.speedRaw}`);
+
+  for (let i = 0; i < 4; i++) r.adjust(+1);  // 1.0 mph
+  await run(3000);
+  assert.equal(r.speedRaw, 100);
+
+  await r.stop();
+  await run(4000);
+  assert.equal(r.running, false);
+  assert.equal(sim.state, 'idle');
+  sim.close();
+});

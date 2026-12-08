@@ -1,0 +1,260 @@
+// L400 walking pad: FTMS protocol + remote logic for the browser remote.
+//
+// Mirrors firmware/waveshare-remote/src/main.cpp (verified on the real belt 2026-12-07):
+//   Request Control 00 once after connecting (the L400 answers "failed" but needs it),
+//   START 07, STOP 08 01, SET SPEED 02 <u16 LE, 0.01 mph>.
+// Nothing in here touches Bluetooth directly, so it runs unchanged in tests and demo mode.
+
+export const NAME_PREFIX = 'SPERAX_L400';
+export const UUID = { service: 0x1826, data: 0x2acd, trainingStatus: 0x2ad3, controlPoint: 0x2ad9, machineStatus: 0x2ada };
+
+export const RAW_MIN = 60;   // 0.6 mph
+export const RAW_MAX = 380;  // 3.8 mph
+export const RAW_STEP = 10;  // 0.1 mph
+
+export const OP = { REQUEST_CONTROL: 0x00, SET_SPEED: 0x02, START: 0x07, STOP_PAUSE: 0x08 };
+export const OP_NAME = { 0x00: 'REQUEST CONTROL', 0x02: 'SPEED', 0x07: 'START', 0x08: 'STOP' };
+export const RESULT = { 1: 'success', 2: 'not supported', 3: 'invalid parameter', 4: 'operation failed', 5: 'control not permitted' };
+
+export const cmd = {
+  requestControl: () => Uint8Array.of(OP.REQUEST_CONTROL),
+  start: () => Uint8Array.of(OP.START),
+  stop: () => Uint8Array.of(OP.STOP_PAUSE, 0x01),
+  speed: raw => Uint8Array.of(OP.SET_SPEED, raw & 0xff, (raw >> 8) & 0xff),
+};
+
+export const clampRaw = raw => Math.min(RAW_MAX, Math.max(RAW_MIN, raw));
+export const fmtMph = raw => `${Math.floor(raw / 100)}.${Math.floor((raw % 100) / 10)}`;
+export const fmtTime = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+export const fmtMiles = m => { const h = Math.floor(m * 100 / 1609); return `${Math.floor(h / 100)}.${String(h % 100).padStart(2, '0')}`; };
+export const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
+
+const u8 = b => (b instanceof DataView ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : Uint8Array.from(b));
+
+/** FTMS Treadmill Data (0x2ACD). Returns only the fields the remote shows; null if too short. */
+export function parseTreadmillData(bytes) {
+  const d = u8(bytes);
+  if (d.length < 2) return null;
+  const flags = d[0] | (d[1] << 8);
+  const out = {};
+  let i = 2;
+  const has = k => i + k <= d.length;
+  if (!(flags & 0x0001)) { if (!has(2)) return out; out.speedRaw = d[i] | (d[i + 1] << 8); i += 2; }
+  if (flags & 0x0002) i += 2;                     // average speed
+  if (flags & 0x0004) { if (!has(3)) return out; out.distanceM = d[i] | (d[i + 1] << 8) | (d[i + 2] << 16); i += 3; }
+  if (flags & 0x0008) i += 4;                     // incline + ramp angle
+  if (flags & 0x0010) i += 4;                     // elevation gain
+  if (flags & 0x0020) i += 1;                     // instantaneous pace
+  if (flags & 0x0040) i += 1;                     // average pace
+  if (flags & 0x0080) i += 5;                     // energy
+  if (flags & 0x0100) i += 1;                     // heart rate
+  if (flags & 0x0200) i += 1;                     // METs
+  if (flags & 0x0400) { if (!has(2)) return out; out.elapsedS = d[i] | (d[i + 1] << 8); }
+  return out;
+}
+
+/** Control Point indication: 80 <op> <result>. */
+export function parseCpReply(bytes) {
+  const d = u8(bytes);
+  return d.length >= 3 && d[0] === 0x80 ? { op: d[1], result: d[2] } : null;
+}
+
+/**
+ * The remote's state machine, identical in behaviour to the ESP32 firmware.
+ * `write(bytes, label)` sends to the Control Point and resolves true/false.
+ * Call tick() regularly (every ~50-100 ms).
+ */
+export class Remote {
+  constructor({ write, now = () => Date.now(), log = () => {} }) {
+    this.write = write;
+    this.now = now;
+    this.log = log;
+    this.connected = false;
+    this.running = false;          // belt started (confirmed by the treadmill)
+    this.lost = false;             // link dropped while the belt was running
+    this.speedRaw = 0;
+    this.distanceM = 0;
+    this.elapsedS = 0;
+    this.target = RAW_MIN;
+    this.dirty = false;            // target changed, needs sending
+    this.applyOnRun = false;       // preset chosen before the belt moved
+    this.lastUser = -1e9;
+    this.lastSend = -1e9;
+    this.devTarget = null;         // target reported by the treadmill (status 0x05)
+    this.refused = null;           // { op, code, at } last command the treadmill refused
+  }
+
+  /** After subscribing + Request Control. `trainingIdle`: Training Status byte 1 === 0x01. */
+  async onConnected(trainingIdle) {
+    this.connected = true;
+    this.running = !trainingIdle;
+    if (this.lost) {
+      this.log('reconnected after losing the link mid-run: sending STOP');
+      this.lost = false;
+      await this.stop();
+    }
+  }
+
+  onDisconnected() {
+    if (!this.connected) return;
+    this.connected = false;
+    if (this.running) this.lost = true;
+  }
+
+  onCp(bytes) {
+    const r = parseCpReply(bytes);
+    if (!r) return;
+    if (r.op === OP.STOP_PAUSE && r.result === 4) this.running = false;   // STOP rejected = already stopped
+    if (r.op === OP.START) this.running = r.result === 1;                 // START confirmed (or refused)
+    if (r.result !== 1 && r.op !== OP.REQUEST_CONTROL && !(r.op === OP.STOP_PAUSE && r.result === 4)) {
+      this.refused = { op: r.op, code: r.result, at: this.now() };
+    }
+  }
+
+  onStatus(bytes) {
+    const d = u8(bytes);
+    if (!d.length) return;
+    if (d[0] === 0x04) this.running = true;
+    if (d[0] === 0x01 || d[0] === 0x02 || d[0] === 0x03) this.running = false;
+    if (d[0] === 0x05 && d.length >= 3) this.devTarget = d[1] | (d[2] << 8);
+  }
+
+  onData(bytes) {
+    const p = parseTreadmillData(bytes);
+    if (!p) return;
+    if (p.speedRaw !== undefined) this.speedRaw = p.speedRaw;
+    if (p.distanceM !== undefined) this.distanceM = p.distanceM;
+    if (p.elapsedS !== undefined) this.elapsedS = p.elapsedS;
+  }
+
+  async start() {
+    if (!this.connected || this.running) return false;
+    const ok = await this.write(cmd.start(), 'START');
+    if (ok) {                       // running is set when the treadmill confirms
+      this.speedRaw = 0; this.elapsedS = 0; this.distanceM = 0;
+      this.applyOnRun = this.target !== RAW_MIN;
+    }
+    return ok;
+  }
+
+  async stop() {
+    this.dirty = this.applyOnRun = false;
+    if (!this.connected) return false;
+    return this.write(cmd.stop(), 'STOP');
+  }
+
+  /** +1 / -1 step. Works offline too (sets the preset). */
+  adjust(dir) {
+    const t = clampRaw(this.target + dir * RAW_STEP);
+    if (t === this.target) return;  // already at the limit: nothing to send
+    this.target = t;
+    this.lastUser = this.now();
+    if (this.running && this.speedRaw >= RAW_MIN) this.dirty = true;   // belt moving: send
+    else if (this.running) this.applyOnRun = true;                      // countdown: apply once it moves
+  }
+
+  async tick() {
+    if (!this.connected) return;
+    const t = this.now();
+    // Adopt the treadmill's own target, but never while our own change is in flight.
+    if (this.devTarget !== null) {
+      const v = this.devTarget; this.devTarget = null;
+      if (!this.dirty && !this.applyOnRun && t - this.lastUser > 1500 && t - this.lastSend > 1500 && v >= RAW_MIN && v <= RAW_MAX) this.target = v;
+    }
+    if (this.running && this.applyOnRun && this.speedRaw >= RAW_MIN) {
+      this.applyOnRun = false;
+      this.dirty = this.target !== this.speedRaw;
+    }
+    if (this.dirty && t - this.lastSend > 250) {   // at most one speed write every 250 ms
+      this.dirty = false;
+      this.lastSend = t;
+      await this.write(cmd.speed(this.target), `SPEED ${fmtMph(this.target)}`);
+    }
+  }
+
+  /** Text for the status line. */
+  statusText() {
+    if (!this.connected) return this.lost ? 'LINK LOST' : 'Not connected';
+    if (this.refused && this.now() - this.refused.at < 6000) {
+      return `Treadmill refused ${OP_NAME[this.refused.op] || 'command'} (0x${this.refused.code.toString(16).padStart(2, '0')})`;
+    }
+    return this.running ? 'Connected - running' : 'Connected';
+  }
+}
+
+/**
+ * A simulated L400 for demo mode, behaving like the real one in our logs:
+ * START needs Request Control first, ~3.5 s countdown, belt starts at 0.6 mph,
+ * ramps ~0.5 mph/s, Treadmill Data once a second, STOP ramps down to idle.
+ */
+export class SimTreadmill {
+  // Timers are wrapped: browsers throw "Illegal invocation" if setInterval is called as a method of another object.
+  constructor({ onCp, onStatus, onData, now = () => Date.now(), timers = {
+    setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t),
+    setInterval: (f, ms) => setInterval(f, ms), clearInterval: t => clearInterval(t),
+  } }) {
+    Object.assign(this, { onCp, onStatus, onData, now, timers });
+    this.state = 'idle';            // idle | countdown | running | stopping
+    this.control = false;
+    this.speed = 0;                 // 0.01 mph
+    this.setpoint = 0;
+    this.dist = 0;
+    this.elapsed = 0;
+    this.last = now();
+    this.iv = timers.setInterval(() => this.step(), 100);
+    this.secAcc = 0;
+  }
+
+  close() { this.timers.clearInterval(this.iv); }
+  trainingIdle() { return this.state === 'idle'; }
+
+  later(ms, fn) { this.timers.setTimeout(fn, ms); }
+  reply(op, r) { this.later(40, () => this.onCp(Uint8Array.of(0x80, op, r))); }
+  status(...b) { this.later(80, () => this.onStatus(Uint8Array.from(b))); }
+
+  write(bytes) {
+    const d = u8(bytes);
+    const op = d[0];
+    if (op === OP.REQUEST_CONTROL) { this.control = true; this.reply(op, 4); return; }   // the L400 says "failed"
+    if (!this.control) { this.reply(op, 5); return; }
+    if (op === OP.START) {
+      this.reply(op, 1); this.status(0x04);
+      if (this.state === 'idle' || this.state === 'stopping') {
+        this.state = 'countdown'; this.cdUntil = this.now() + 3500; this.elapsed = 0; this.dist = 0;
+      }
+    } else if (op === OP.STOP_PAUSE) {
+      if (this.state === 'idle') { this.reply(op, 4); return; }
+      this.reply(op, 1); this.status(0x02, 0x01); this.state = 'stopping'; this.setpoint = 0;
+    } else if (op === OP.SET_SPEED) {
+      const v = d[1] | (d[2] << 8);
+      if (v < RAW_MIN || v > RAW_MAX) { this.reply(op, 3); return; }
+      this.reply(op, 1);
+      if (this.state === 'running') { this.setpoint = v; this.status(0x05, v & 0xff, v >> 8); }
+    } else {
+      this.reply(op, 2);
+    }
+  }
+
+  step() {
+    const t = this.now(), dt = (t - this.last) / 1000;
+    this.last = t;
+    if (this.state === 'countdown' && t >= this.cdUntil) {
+      this.state = 'running'; this.speed = RAW_MIN; this.setpoint = RAW_MIN; this.status(0x05, RAW_MIN, 0);
+    }
+    if (this.state === 'running' || this.state === 'stopping') {
+      const d = this.setpoint - this.speed, max = 50 * dt;
+      this.speed += Math.max(-max, Math.min(max, d));
+      if (this.state === 'stopping' && this.speed <= 0) { this.speed = 0; this.state = 'idle'; this.status(0x01); }
+      this.dist += (this.speed / 100) * 1609.344 / 3600 * dt;
+    }
+    this.secAcc += dt;
+    if (this.secAcc >= 1) {
+      this.secAcc -= 1;
+      if (this.state === 'running') this.elapsed++;
+      if (this.state !== 'idle' || this.speed > 0) {
+        const s = Math.round(this.speed), m = Math.floor(this.dist), e = this.elapsed;
+        this.onData(Uint8Array.of(0x86, 0x04, s & 0xff, s >> 8, s & 0xff, s >> 8, m & 0xff, (m >> 8) & 0xff, m >> 16, 0, 0, 0xff, 0xff, 0xff, e & 0xff, e >> 8));
+      }
+    }
+  }
+}
