@@ -1,0 +1,370 @@
+// L400 walking pad BLE remote - Freenove FNK0047B (ESP32-WROVER)
+//
+// Talks standard FTMS (0x1826) to the treadmill, exactly like tools/ftms_ctl.py:
+//   START = 07, STOP = 08 01, SET SPEED = 02 <u16 LE, 0.01 mph on the L400>
+// Request Control (00) is sent once after connecting, exactly like the verified PC sequence:
+// the L400 answers "failed" (04) but then obeys START. Without it, START is not acted on.
+//
+// Buttons (to GND, internal pull-ups):
+//   START/STOP toggle  GPIO32      STOP (always stops)  GPIO33
+//   SPEED +            GPIO27      SPEED -              GPIO26   (hold to repeat)
+// Outputs: onboard LED GPIO2, LCD1602 I2C SDA13/SCL14.
+// Unplug the camera module: it shares GPIO26/27.
+//
+// Serial (115200) also accepts: g=start  s=stop  +  -  (handy before wiring buttons)
+//
+// Safety: if the link drops while the belt runs, the LCD shows LINK LOST, the remote
+// reconnects and immediately sends STOP. Speed is clamped to the device range (0.6-3.8).
+
+#include <Arduino.h>
+#include <NimBLEDevice.h>
+
+#ifndef USE_LCD
+#define USE_LCD 1
+#endif
+#if USE_LCD
+#include <LiquidCrystal_I2C.h>
+#include <Wire.h>
+#endif
+
+// ---------------- Pins ----------------
+static const int PIN_BTN_STARTSTOP = 32;
+static const int PIN_BTN_STOP = 33;
+static const int PIN_BTN_PLUS = 27;
+static const int PIN_BTN_MINUS = 26;
+static const int PIN_LED = 2;
+static const int PIN_SDA = 13, PIN_SCL = 14;  // same as Freenove's LCD1602 tutorial
+
+// ---------------- Treadmill ----------------
+static const char *NAME_PREFIX = "SPERAX_L400";
+static const NimBLEUUID UUID_FTMS((uint16_t)0x1826);
+static const NimBLEUUID UUID_DATA((uint16_t)0x2ACD);
+static const NimBLEUUID UUID_CP((uint16_t)0x2AD9);
+static const NimBLEUUID UUID_STATUS((uint16_t)0x2ADA);
+
+static const uint16_t RAW_MIN = 60, RAW_MAX = 380, RAW_STEP = 10;  // 0.01 mph
+
+// ---------------- State (written from BLE callbacks) ----------------
+static NimBLEClient *client = nullptr;
+static NimBLERemoteCharacteristic *chCP = nullptr;
+static volatile bool connected = false;
+static volatile bool running = false;  // belt started/starting per machine status
+static volatile bool lostWhileRunning = false;
+static volatile uint16_t speedRaw = 0;
+static volatile uint32_t distanceM = 0;
+static volatile uint16_t elapsedS = 0;
+static volatile uint32_t lastDataMs = 0;
+static volatile int lastCpResult = -1;
+static volatile uint16_t devTarget = 0;    // from Machine Status 0x05
+static volatile bool devTargetNew = false;
+static volatile int refusedOp = -1, refusedCode = 0;  // last CP command the treadmill refused
+static volatile uint32_t refusedAt = 0;
+
+static uint16_t targetRaw = RAW_MIN;
+static bool speedDirty = false;      // target changed, needs sending
+static bool applyTargetOnRun = false; // send preset once the belt is moving
+static uint32_t lastSpeedSendMs = 0, lastUserSpeedMs = 0;
+
+// ---------------- Buttons ----------------
+struct Button {
+  int pin;
+  bool repeat;
+  bool stable = false, raw = false;
+  uint32_t changedAt = 0, pressedAt = 0, lastRepeat = 0;
+  Button(int p, bool r) : pin(p), repeat(r) {}
+  // true on press, and periodically while held if repeat is enabled
+  bool update(uint32_t now) {
+    bool r = digitalRead(pin) == LOW;
+    if (r != raw) { raw = r; changedAt = now; }
+    if (now - changedAt > 25 && r != stable) {
+      stable = r;
+      if (stable) { pressedAt = lastRepeat = now; return true; }
+    }
+    if (repeat && stable && now - pressedAt > 500 && now - lastRepeat > 150) {
+      lastRepeat = now;
+      return true;
+    }
+    return false;
+  }
+};
+static Button btnStartStop(PIN_BTN_STARTSTOP, false), btnStop(PIN_BTN_STOP, false),
+    btnPlus(PIN_BTN_PLUS, true), btnMinus(PIN_BTN_MINUS, true);
+
+// ---------------- BLE callbacks ----------------
+class ClientCB : public NimBLEClientCallbacks {
+  void onDisconnect(NimBLEClient *c, int reason) override {
+    connected = false;
+    chCP = nullptr;
+    if (running) lostWhileRunning = true;
+    Serial.printf("!! BLE disconnected (reason %d)%s\n", reason,
+                  running ? " WHILE RUNNING - will reconnect and STOP" : "");
+  }
+};
+static ClientCB clientCB;
+
+static void onCP(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+  if (n >= 3 && d[0] == 0x80) {
+    lastCpResult = d[2];
+    if (d[1] == 0x08 && d[2] == 0x04) running = false;  // STOP rejected = already stopped
+    if (d[1] == 0x07) running = d[2] == 0x01;            // START confirmed (or refused)
+    if (d[2] != 0x01 && d[1] != 0x00 && !(d[1] == 0x08 && d[2] == 0x04)) {
+      refusedOp = d[1]; refusedCode = d[2]; refusedAt = millis();
+    }
+    Serial.printf("   CP reply op=0x%02X result=0x%02X%s\n", d[1], d[2], d[2] == 1 ? " ok" : "");
+  }
+}
+
+static void onStatus(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+  if (!n) return;
+  switch (d[0]) {
+    case 0x04: running = true; break;                         // started by user
+    case 0x01: case 0x02: case 0x03: running = false; break;  // reset / stopped / safety key
+    case 0x05:                                                // target speed changed (u16)
+      if (n >= 3) { devTarget = d[1] | (d[2] << 8); devTargetNew = true; }
+      break;
+  }
+  Serial.printf("   status 0x%02X -> %s\n", d[0], running ? "RUNNING" : "STOPPED");
+}
+
+static void onData(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
+  if (n < 2) return;
+  uint16_t flags = d[0] | (d[1] << 8);
+  size_t i = 2;
+  auto has = [&](size_t k) { return i + k <= n; };
+  if (!(flags & 0x0001)) { if (!has(2)) return; speedRaw = d[i] | (d[i + 1] << 8); i += 2; }
+  if (flags & 0x0002) i += 2;  // average speed
+  if (flags & 0x0004) { if (!has(3)) return; distanceM = d[i] | (d[i + 1] << 8) | (d[i + 2] << 16); i += 3; }
+  if (flags & 0x0008) i += 4;  // incline + ramp
+  if (flags & 0x0010) i += 4;  // elevation gain
+  if (flags & 0x0020) i += 1;  // inst pace
+  if (flags & 0x0040) i += 1;  // avg pace
+  if (flags & 0x0080) i += 5;  // energy
+  if (flags & 0x0100) i += 1;  // heart rate
+  if (flags & 0x0200) i += 1;  // METs
+  if (flags & 0x0400) { if (!has(2)) return; elapsedS = d[i] | (d[i + 1] << 8); i += 2; }
+  lastDataMs = millis();
+}
+
+// ---------------- Connection ----------------
+static bool connectTreadmill() {
+  NimBLEScan *scan = NimBLEDevice::getScan();
+  scan->setActiveScan(true);
+  scan->setInterval(100);
+  scan->setWindow(99);
+  NimBLEScanResults res = scan->getResults(1500, false);
+  const NimBLEAdvertisedDevice *found = nullptr;
+  for (int i = 0; i < res.getCount(); i++) {
+    const NimBLEAdvertisedDevice *d = res.getDevice(i);
+    if (d->getName().rfind(NAME_PREFIX, 0) == 0) { found = d; break; }
+  }
+  if (!found) return false;
+  Serial.printf("Found %s (%s), connecting...\n", found->getName().c_str(),
+                found->getAddress().toString().c_str());
+
+  if (!client) {
+    client = NimBLEDevice::createClient();
+    client->setClientCallbacks(&clientCB, false);
+    client->setConnectTimeout(5000);
+  }
+  if (!client->connect(found)) { Serial.println("connect failed"); return false; }
+
+  NimBLERemoteService *svc = client->getService(UUID_FTMS);
+  NimBLERemoteCharacteristic *cp = svc ? svc->getCharacteristic(UUID_CP) : nullptr;
+  if (!cp || !cp->subscribe(false, onCP)) {  // indications must be on before CP writes
+    Serial.println("no FTMS control point?");
+    client->disconnect();
+    return false;
+  }
+  if (auto *c = svc->getCharacteristic(UUID_DATA)) c->subscribe(true, onData);
+  if (auto *c = svc->getCharacteristic(UUID_STATUS)) c->subscribe(true, onStatus);
+  // Learn whether the belt is already active (Training Status 0x01 = Idle).
+  if (auto *c = svc->getCharacteristic(NimBLEUUID((uint16_t)0x2AD3))) {
+    NimBLEAttValue v = c->readValue();
+    if (v.size() >= 2) {
+      running = v.data()[1] != 0x01;
+      Serial.printf("Training status 0x%02X -> %s\n", v.data()[1], running ? "belt active" : "idle");
+    }
+  }
+  // Take control the way the PC did (the L400 replies 80 00 04 but needs this before START).
+  const uint8_t rc[] = {0x00};
+  cp->writeValue(rc, sizeof rc, true);
+  delay(100);
+  chCP = cp;
+  connected = true;
+  Serial.println("Connected.");
+  return true;
+}
+
+// ---------------- Commands ----------------
+static bool cpWrite(const uint8_t *p, size_t n, const char *label) {
+  NimBLERemoteCharacteristic *cp = chCP;
+  if (!connected || !cp) { Serial.printf("CP %s: not connected\n", label); return false; }
+  bool ok = cp->writeValue(p, n, true);
+  Serial.printf("CP -> %s %s\n", label, ok ? "" : "WRITE FAILED");
+  return ok;
+}
+static void cmdStop() {
+  const uint8_t p[] = {0x08, 0x01};
+  cpWrite(p, sizeof p, "STOP");
+  speedDirty = applyTargetOnRun = false;
+}
+static void cmdStart() {
+  const uint8_t p[] = {0x07};
+  if (cpWrite(p, sizeof p, "START")) {  // running is set when the treadmill confirms
+    speedRaw = 0;  // drop stale telemetry from the previous run
+    elapsedS = 0;
+    distanceM = 0;
+    applyTargetOnRun = targetRaw != RAW_MIN;
+  }
+}
+static void sendSpeed() {
+  const uint8_t p[] = {0x02, (uint8_t)(targetRaw & 0xFF), (uint8_t)(targetRaw >> 8)};
+  char label[24];
+  snprintf(label, sizeof label, "SPEED %d.%d", targetRaw / 100, (targetRaw % 100) / 10);
+  cpWrite(p, sizeof p, label);
+}
+static void adjustSpeed(int dir) {
+  int t = (int)targetRaw + dir * RAW_STEP;
+  uint16_t nt = (uint16_t)constrain(t, (int)RAW_MIN, (int)RAW_MAX);
+  if (nt == targetRaw) return;  // already at the limit: nothing to send
+  targetRaw = nt;
+  lastUserSpeedMs = millis();
+  // Belt moving: send now. Countdown or stopped: keep as a preset, applied once it moves.
+  if (running && speedRaw >= RAW_MIN) speedDirty = true;
+  else if (running) applyTargetOnRun = true;
+}
+
+// ---------------- LCD ----------------
+#if USE_LCD
+static LiquidCrystal_I2C *lcd = nullptr;
+static void lcdInit() {
+  Wire.begin(PIN_SDA, PIN_SCL);
+  for (uint8_t addr : {0x27, 0x3F}) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      lcd = new LiquidCrystal_I2C(addr, 16, 2);
+      lcd->init();
+      lcd->backlight();
+      Serial.printf("LCD at 0x%02X\n", addr);
+      return;
+    }
+  }
+  Serial.println("No LCD found (that's fine)");
+}
+static void lcdLine(int row, const char *s) {
+  char buf[17];
+  snprintf(buf, sizeof buf, "%-16s", s);
+  lcd->setCursor(0, row);
+  lcd->print(buf);
+}
+#endif
+
+static void render(uint32_t now) {
+  static uint32_t last = 0;
+  if (now - last < 250) return;
+  last = now;
+  char l1[24], l2[24];
+  uint16_t sp = speedRaw;
+  if (!connected) {
+    snprintf(l1, sizeof l1, lostWhileRunning ? "!! LINK LOST !!" : "Searching L400..");
+    snprintf(l2, sizeof l2, lostWhileRunning ? "Use power switch" : "set %d.%d mph", targetRaw / 100,
+             (targetRaw % 100) / 10);
+  } else {
+    if (running)
+      snprintf(l1, sizeof l1, "RUN %d.%d >%d.%d mph", sp / 100, (sp % 100) / 10, targetRaw / 100,
+               (targetRaw % 100) / 10);
+    else
+      snprintf(l1, sizeof l1, "READY set %d.%d", targetRaw / 100, (targetRaw % 100) / 10);
+    uint32_t hundredthsMi = (uint32_t)(distanceM * 100UL / 1609UL);
+    snprintf(l2, sizeof l2, "%2d:%02d  %lu.%02lu mi", elapsedS / 60, elapsedS % 60,
+             (unsigned long)(hundredthsMi / 100), (unsigned long)(hundredthsMi % 100));
+  }
+#if USE_LCD
+  if (lcd) { lcdLine(0, l1); lcdLine(1, l2); }
+#endif
+  static uint32_t lastLog = 0;
+  if (connected && running && now - lastLog > 2000) {
+    lastLog = now;
+    Serial.printf("[%s | %s]\n", l1, l2);
+  }
+}
+
+// ---------------- Setup / loop ----------------
+void setup() {
+  Serial.begin(115200);
+  delay(200);
+  Serial.println("\nL400 BLE remote");
+  for (int p : {PIN_BTN_STARTSTOP, PIN_BTN_STOP, PIN_BTN_PLUS, PIN_BTN_MINUS}) pinMode(p, INPUT_PULLUP);
+  pinMode(PIN_LED, OUTPUT);
+#if USE_LCD
+  lcdInit();
+#endif
+  NimBLEDevice::init("L400-Remote");
+}
+
+void loop() {
+  uint32_t now = millis();
+
+  if (!connected) {
+    digitalWrite(PIN_LED, (now / 150) % 2);  // fast blink = searching
+    render(now);
+    static uint32_t lastTry = 0;
+    if (now - lastTry > 500) {
+      lastTry = now;
+      if (connectTreadmill()) {
+        if (lostWhileRunning) {
+          Serial.println("Reconnected after losing link mid-run -> STOP");
+          cmdStop();
+          lostWhileRunning = false;
+        }
+      }
+      lastTry = millis();
+    }
+    return;
+  }
+
+  digitalWrite(PIN_LED, running ? (now / 600) % 2 : HIGH);  // solid = ready, slow blink = running
+
+  // Inputs: dedicated STOP first, always.
+  int serialCmd = Serial.available() ? Serial.read() : -1;
+  bool stopPressed = btnStop.update(now) || serialCmd == 's';
+  bool togglePressed = btnStartStop.update(now);
+  bool plus = btnPlus.update(now) || serialCmd == '+';
+  bool minus = btnMinus.update(now) || serialCmd == '-';
+
+  if (stopPressed) {
+    cmdStop();
+  } else if (togglePressed) {
+    if (running) cmdStop(); else cmdStart();
+  } else if (serialCmd == 'g') {
+    cmdStart();
+  } else {
+    if (plus) adjustSpeed(+1);
+    if (minus) adjustSpeed(-1);
+  }
+
+  // Adopt the treadmill's own target (e.g. changed from the app), but never while
+  // our own change is in flight - a stale 0x05 must not undo the user's presses.
+  // (Syncing from live belt speed would grab mid-ramp values, so we don't.)
+  if (devTargetNew) {
+    devTargetNew = false;
+    uint16_t t = devTarget;
+    if (!speedDirty && !applyTargetOnRun && now - lastUserSpeedMs > 1500 &&
+        now - lastSpeedSendMs > 1500 && t >= RAW_MIN && t <= RAW_MAX)
+      targetRaw = t;
+  }
+  uint16_t sp = speedRaw;
+  // Apply a preset chosen while stopped once the belt is moving after the countdown.
+  if (running && applyTargetOnRun && sp >= RAW_MIN) {
+    applyTargetOnRun = false;
+    speedDirty = targetRaw != sp;
+  }
+  // Coalesce rapid +/- presses into at most one write every 250 ms.
+  if (speedDirty && now - lastSpeedSendMs > 250) {
+    speedDirty = false;
+    lastSpeedSendMs = now;
+    sendSpeed();
+  }
+
+  render(now);
+}
