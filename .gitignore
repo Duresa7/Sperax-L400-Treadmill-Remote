@@ -7,3 +7,5 @@ captures/
 node_modules/
 dist/
 web/firmware/
+/.agents/
+/.claude/
