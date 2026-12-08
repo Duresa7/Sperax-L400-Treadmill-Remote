@@ -46,8 +46,8 @@ Tips: push every wire straight down until its plastic end touches the board, and
 ## Install
 
 1. Plug the ESP32 into your computer (Windows may need the **CH340** USB driver).
-2. Open **[duresa7.github.io/Sperax-L400-Treadmill-Remote/install.html](https://duresa7.github.io/Sperax-L400-Treadmill-Remote/install.html)** in Chrome or Edge.
-3. Click **Install on Freenove ESP32** and pick the port.
+2. Download **[L400-Remote.zip](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest/download/L400-Remote.zip)**, unzip it, double-click **Start L400 Remote**, and choose **Install on a touchscreen** (the Freenove board is on the same page).
+3. Click **Install on Freenove ESP32** and pick the port. (Or flash `freenove-wrover.bin` from the [release](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest) at `0x0` with any ESP flasher.)
 
 Or build it yourself: `pip install platformio`, then `pio run -t upload` in `firmware/esp32-remote`.
 

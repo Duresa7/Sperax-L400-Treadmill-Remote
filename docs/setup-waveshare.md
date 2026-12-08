@@ -11,12 +11,14 @@ A dedicated remote: big START, big red STOP, speed +/−, and live speed, time a
 
 ## Install (one time, about 2 minutes)
 
-1. Plug the screen into your computer.
-2. Open **[duresa7.github.io/Sperax-L400-Treadmill-Remote/install.html](https://duresa7.github.io/Sperax-L400-Treadmill-Remote/install.html)** in Chrome or Edge.
+1. Download **[L400-Remote.zip](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest/download/L400-Remote.zip)**, unzip it, and double-click **Start L400 Remote** (see [the computer guide](setup-browser.md#steps) if Windows or the Mac warns you).
+2. Plug the screen into your computer. On the start page, choose **Install on a touchscreen**.
 3. Click **Install on Waveshare 5B**, pick the port that appears (it's usually called **USB JTAG/serial debug unit** or **USB Serial Device**), and confirm.
 4. Wait until it says it's done. The screen restarts and shows the remote.
 
 This replaces the demo that came on the screen.
+
+Prefer another tool? `waveshare-5b.bin` is also attached to each [release](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest): flash it at address `0x0`, for example with Espressif's [web flasher](https://espressif.github.io/esptool-js/).
 
 ## First use
 

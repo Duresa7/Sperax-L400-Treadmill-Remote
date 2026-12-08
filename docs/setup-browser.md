@@ -1,23 +1,24 @@
-# Use your browser as the remote
+# Use your computer as the remote
 
-No downloads, no accounts. Works on:
+No account, nothing to install. You need a computer with Bluetooth and **Chrome or Edge**:
 
-- **Windows or Mac laptop:** Chrome or Edge
-- **Android phone:** Chrome
-- **iPhone or iPad:** Safari can't do Bluetooth. Install the free **Bluefy** browser app and open the page there.
-- Linux: Chrome, if Bluetooth works on your computer.
+- **Windows 10/11:** works out of the box (the launcher opens Edge).
+- **Mac:** Chrome or Edge. The launcher needs Python 3 (if it asks, run `xcode-select --install`).
+- **Linux:** Chrome, if Bluetooth works on your computer.
 
-Firefox and Safari don't support Web Bluetooth.
+Firefox and Safari don't support Web Bluetooth. Phones aren't supported yet.
 
 ## Steps
 
 1. Turn the treadmill on with its power switch.
 2. Close the **Sperax app** on your phone (or turn off the phone's Bluetooth). The treadmill only talks to one device at a time.
-3. Open **[duresa7.github.io/Sperax-L400-Treadmill-Remote/remote.html](https://duresa7.github.io/Sperax-L400-Treadmill-Remote/remote.html)**.
-4. Click **Connect treadmill**. A window lists nearby devices: pick **SPERAX_L400_…** and click **Pair** (or Connect).
-5. The top bar says **Connected**. With nobody on the belt, press **START**: after a 3-second countdown the belt runs at 0.6 mph. Press **STOP**.
+3. Download **[L400-Remote.zip](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest/download/L400-Remote.zip)** and unzip it (right-click, *Extract All*).
+4. Double-click **Start L400 Remote** (`.cmd` on Windows, `.command` on Mac/Linux). If Windows warns you, click *More info*, then *Run anyway*. On a Mac, right-click it and choose *Open*.
+   A small black window opens (leave it open) and the browser shows the start page: choose **Use this browser**.
+5. Click **Connect treadmill**. A window lists nearby devices: pick **SPERAX_L400_…** and click **Pair** (or Connect).
+6. The top bar says **Connected**. With nobody on the belt, press **START**: after a 3-second countdown the belt runs at 0.6 mph. Press **STOP**.
 
-That's it. Next time, just open the page and click Connect.
+That's it. Next time, double-click **Start L400 Remote** and click Connect. Close the black window when you're done.
 
 ## Using it
 
@@ -34,13 +35,13 @@ The page keeps your screen awake while connected.
 
 ## Try it without a treadmill
 
-Press **Try demo** (or open [remote.html?demo](https://duresa7.github.io/Sperax-L400-Treadmill-Remote/remote.html?demo)). A simulated treadmill behaves like the real one, including the countdown. **Simulate link loss** shows what happens when Bluetooth drops mid-walk.
+Press **Try demo**. A simulated treadmill behaves like the real one, including the countdown. **Simulate link loss** shows what happens when Bluetooth drops mid-walk.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| "This browser can't use Bluetooth" | Use Chrome or Edge (or Bluefy on iPhone). |
+| "This browser can't use Bluetooth" | Use Chrome or Edge, and start it with the **Start L400 Remote** launcher (double-clicking the .html files doesn't work: browsers only allow Bluetooth on `localhost`). |
 | The treadmill isn't in the list | Make sure it's switched on, and that the Sperax app (or another remote) isn't connected to it. Turn the treadmill off and on again. |
 | "Could not connect" | Move closer, switch the treadmill off and on, try again. |
 | Nothing happens on START | The status line shows "Treadmill refused START" with a code: please [open an issue](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues) with it. |

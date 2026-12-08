@@ -36,6 +36,8 @@ The same state machine runs in the two firmwares (`firmware/*/src/main.cpp`) and
 | `tools/ftms_ctl.py` | Command-line remote (Python + bleak) |
 | `tools/recon_ble.py` | Read-only scanner / GATT dumper used for the original research |
 | `tools/build_web_firmware.py` | Merges a PlatformIO build into one image + manifest for the browser installer |
+| `tools/package_release.py` | Builds `L400-Remote.zip` (pages + launchers + firmware) for releases |
+| `launcher/` | Double-click launchers that serve the pages on `localhost` (Windows: PowerShell, Mac/Linux: Python 3) |
 | `recon/` | Captured advertisements, GATT dump and the first start/stop log |
 
 ## Run the checks locally
@@ -47,7 +49,7 @@ ruff check .; pytest                                # Python tools
 cd firmware\waveshare-remote; pio check; pio run    # firmware (same for esp32-remote)
 ```
 
-Try the browser remote locally: `npx http-server web` (or any static server), then open `http://localhost:8080/remote.html`. Web Bluetooth needs `https://` or `localhost`.
+Run the browser remote from the repo: double-click `launcher/Start L400 Remote.cmd` (or `.command`). It serves `web/` on `localhost`, because Web Bluetooth and Web Serial only work on `localhost` or `https`. The install page needs `web/firmware/` (run `tools/build_web_firmware.py` after a firmware build).
 
 ## CI
 
@@ -56,9 +58,10 @@ Try the browser remote locally: `npx http-server web` (or any static server), th
 1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP.
 2. **Python tools:** ruff + pytest (real packets from the L400 log).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer.
-4. **On `main`:** publishes `web/` plus the freshly built firmware to GitHub Pages. That's what the install page flashes.
+4. **Download bundle:** packs the pages, the launchers and both firmware images into `L400-Remote.zip` (`tools/package_release.py`), kept as a run artifact.
+5. **On a `v*` tag:** creates a GitHub Release with the zip and the two `.bin` files attached.
 
-One-time repo setting: **Settings → Pages → Source: GitHub Actions**.
+To release: `git tag v0.2.0 && git push origin v0.2.0`. There is deliberately no website: everything runs locally from the zip.
 
 ## Safety rules for changes
 

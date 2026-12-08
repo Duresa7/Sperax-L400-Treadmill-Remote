@@ -8,11 +8,11 @@
 
 | You have | What you get | Guide |
 |---|---|---|
-| **A laptop** (Chrome or Edge) or **an Android phone** (Chrome) | Remote in a web page. Nothing to install or buy. | [Use your browser](docs/setup-browser.md) |
+| **A computer** with Bluetooth (Windows, Mac or Linux) and Chrome or Edge | The remote in a browser window. Nothing to buy. | [Use your computer](docs/setup-browser.md) |
 | **A Waveshare ESP32-S3-Touch-LCD-5B** (5" touchscreen) | A dedicated remote with big buttons. Installs from your browser in one click. | [Touchscreen remote](docs/setup-waveshare.md) |
 | **A Freenove ESP32 kit (FNK0047)** and some patience | Four physical buttons and a small LCD on a breadboard. | [Button remote](docs/setup-freenove.md) |
 
-**Fastest start:** open **[duresa7.github.io/Sperax-L400-Treadmill-Remote](https://duresa7.github.io/Sperax-L400-Treadmill-Remote/)** in Chrome or Edge and press **Try demo** to see it without a treadmill.
+**Fastest start:** download **[L400-Remote.zip](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest/download/L400-Remote.zip)**, unzip it, double-click **Start L400 Remote**, then press **Try demo** to see it without a treadmill. The same download installs the touchscreen firmware.
 
 ## Before your first walk
 
