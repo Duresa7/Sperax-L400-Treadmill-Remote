@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    name: Browser remote (lint + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: End-to-end demo in headless Chrome
+        run: npm run e2e
+        env:
+          CHROME: /usr/bin/google-chrome
+
+  python:
+    name: Laptop tools (lint + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt ruff==0.17.6 pytest==9.2.0
+      - run: ruff check .
+      - run: pytest
+
+  firmware:
+    name: Firmware (${{ matrix.env }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dir: firmware/waveshare-remote
+            env: waveshare-5b
+            chip: ESP32-S3
+            name: L400 Remote (Waveshare ESP32-S3-Touch-LCD-5B)
+          - dir: firmware/esp32-remote
+            env: freenove-wrover
+            chip: ESP32
+            name: L400 Remote (Freenove ESP32-WROVER)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ${{ matrix.dir }}/.pio/libdeps
+          key: pio-${{ matrix.env }}-${{ hashFiles(format('{0}/platformio.ini', matrix.dir)) }}
+      - run: pip install platformio==6.2.0 esptool==5.4.0
+      - name: Static analysis (cppcheck)
+        working-directory: ${{ matrix.dir }}
+        run: pio check --fail-on-defect=high --fail-on-defect=medium
+      - name: Build
+        working-directory: ${{ matrix.dir }}
+        run: pio run
+      - name: Package for the browser installer
+        run: python tools/build_web_firmware.py "${{ matrix.dir }}" "${{ matrix.env }}" "${{ matrix.chip }}" "${{ matrix.name }}" dist/firmware
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.env }}
+          path: dist/firmware
+          if-no-files-found: error
+
+  pages:
+    name: Publish website + installer
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [web, python, firmware]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          path: built-firmware
+          merge-multiple: true
+      - name: Assemble site
+        run: |
+          mkdir -p _site/firmware
+          cp web/*.html web/*.js _site/
+          cp built-firmware/* _site/firmware/
+          ls -la _site _site/firmware
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
