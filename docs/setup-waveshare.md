@@ -40,7 +40,7 @@ Prefer another tool? `waveshare-5b.bin` is also attached to each [release](https
 |---|---|
 | No port appears when installing | Try another USB-C cable. Still nothing: if your board has a **BOOT** button, hold it while plugging the cable in, then try again. |
 | Stuck on "Searching for L400…" | Treadmill switched on? Sperax app closed? Switch the treadmill off and on. |
-| "Treadmill refused START (0x…)" | Please [open an issue](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues) with the code. |
+| "Treadmill refused START (0x…)" | Please [report it](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml) with the code. |
 | Picture is shifted or garbled | You probably have the 800×480 "5" model, which isn't supported yet. |
 
 ## Building it yourself (developers)

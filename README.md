@@ -32,7 +32,7 @@ Every remote here has a big STOP button, limits speed to the treadmill's 0.6–3
 | Browser remote (Chrome/Edge) | Demo mode tested; same logic as the touchscreen, not yet run on the belt |
 | Freenove ESP32-WROVER button remote | Builds and installs; not yet run on the belt |
 
-Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may work, but speeds could be in km/h instead of mph. Reports welcome: [open an issue](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues).
+Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may work, but speeds could be in km/h instead of mph. Tried it on your treadmill? [Tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml), good or bad.
 
 ## For developers
 

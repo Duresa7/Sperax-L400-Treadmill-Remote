@@ -44,7 +44,7 @@ Press **Try demo**. A simulated treadmill behaves like the real one, including t
 | "This browser can't use Bluetooth" | Use Chrome or Edge, and start it with the **Start L400 Remote** launcher (double-clicking the .html files doesn't work: browsers only allow Bluetooth on `localhost`). |
 | The treadmill isn't in the list | Make sure it's switched on, and that the Sperax app (or another remote) isn't connected to it. Turn the treadmill off and on again. |
 | "Could not connect" | Move closer, switch the treadmill off and on, try again. |
-| Nothing happens on START | The status line shows "Treadmill refused START" with a code: please [open an issue](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues) with it. |
+| Nothing happens on START | The status line shows "Treadmill refused START" with a code: please [report it](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml) with that code. |
 | Windows: no Bluetooth chooser appears | Check Bluetooth is on in Windows settings. |
 
 ## Prefer a terminal? (Python)

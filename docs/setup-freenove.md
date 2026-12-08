@@ -2,7 +2,7 @@
 
 Four physical buttons (START/STOP, STOP, SPEED +, SPEED −) and an optional 16×2 LCD, all on one breadboard.
 
-> **Status:** builds and installs, but hasn't been run on the treadmill yet. It shares its Bluetooth logic with the touchscreen remote, which has been. Test with nobody on the belt.
+> **Status:** builds and installs, but hasn't been run on the treadmill yet. It shares its Bluetooth logic with the touchscreen remote, which has been. Test with nobody on the belt, and please [tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml).
 
 ## What you need (all in the Freenove FNK0047 kit)
 

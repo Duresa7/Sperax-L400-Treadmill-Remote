@@ -19,3 +19,5 @@ Setup guides: see the [README](https://github.com/Duresa7/Sperax-L400-Treadmill-
 For example with Espressif's official web flasher: https://espressif.github.io/esptool-js/ (Connect, address `0x0`, choose the file, Program).
 
 **Safety:** test START and STOP with nobody on the belt first. The treadmill's power switch is always the emergency stop.
+
+Tried it on your treadmill? [Tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml), good or bad.
