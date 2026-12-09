@@ -28,11 +28,23 @@ The same state machine runs in the two firmwares (`firmware/*/src/main.cpp`) and
 - The treadmill's own target (status `05`) is adopted only when we're not mid-change.
 - **Link lost while running:** show a warning, keep reconnecting, send STOP on reconnect.
 
+## Walk history (browser remote)
+
+[web/history.js](../web/history.js) records one entry per walk and keeps it on the device only. It makes no network calls.
+
+- **When a walk is saved:** a walk opens when the treadmill confirms START. It's saved when the belt stops while connected (STOP or timer end), when the link drops (and updated after the auto-STOP), when you leave the remote, and when the page is hidden. Every save reuses the walk's id, so you get one record per walk. Starts that never moved the belt aren't saved.
+- **Pauses:** a walk stays open while `paused` is true, and treadmill counters that restart from 0 are added up, so a paused walk is one record.
+- **Record (schema 1):** `{ id: uuid, schemaVersion: 1, startedAt, endedAt (ISO 8601), durationS (belt time), distance, avgSpeed, unit: "mi" | "km", source: "browser", programId? }`. With `unit: "mi"`, distance is in miles and avgSpeed in mph.
+- **Storage:** `localStorage` key `l400.history.v1`, newest 1000 walks. Every access is in try/catch. If storage is blocked or full, walks are kept in memory for the visit and the panel says so. Entries with another `schemaVersion` are kept but not shown.
+- **Origin:** storage belongs to the page's origin (`localhost:8338` from the launcher), so the history is per browser and per computer.
+- **CSV:** RFC 4180, oldest walk first. Text that a spreadsheet would treat as a formula gets a leading `'`.
+- **Demo:** walks from the demo are listed but kept in memory only.
+
 ## Repo layout
 
 | Path | What |
 |---|---|
-| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
+| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
 | `firmware/waveshare-remote/` | Waveshare ESP32-S3-Touch-LCD-5B (LVGL + ESP32_Display_Panel + NimBLE) |
 | `firmware/esp32-remote/` | Freenove ESP32-WROVER button + LCD1602 remote (NimBLE) |
 | `tools/ftms_ctl.py` | Command-line remote (Python + bleak) |
@@ -57,7 +69,7 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it, except `web/HEADERS.md`, which ships in the web bundle. Tags always run. To run it by hand: Actions → CI → Run workflow.
 
-1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP, walk history (list, CSV, Delete all, STOP not moved), and blocked storage. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
 2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer.
 4. **Download bundle:** packs the pages, the launchers and both firmware images into `L400-Remote.zip` (`tools/package_release.py`), and the remote alone into `L400-Remote-web.zip` for hosting on a website (`tools/package_web.py`). Both are kept as run artifacts.

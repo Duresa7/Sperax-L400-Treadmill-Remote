@@ -33,6 +33,15 @@ The page keeps your screen awake while connected.
 
 **If Bluetooth drops while the belt is running**, the page turns red and says **LINK LOST**: use the treadmill's power switch if you need to stop right away. The page keeps reconnecting and sends STOP the moment it's back.
 
+## Past walks
+
+Each walk is saved when the belt stops. Open **Past walks** at the bottom of the page to see the date, time, distance and average speed of each one.
+
+- **Download CSV** saves all your walks as a spreadsheet file.
+- **Delete all** removes them from this computer.
+
+Walks are stored only in this browser on this computer. Nothing is uploaded. Clearing the browser's site data deletes them, so download the CSV first if you want to keep them. Walks in the demo are shown but not saved.
+
 ## Try it without a treadmill
 
 Press **Try demo**. A simulated treadmill behaves like the real one, including the countdown. **Simulate link loss** shows what happens when Bluetooth drops mid-walk. **Simulate a km/h treadmill** shows what a non-L400 treadmill looks like, including the unusual-speed-range warning.
