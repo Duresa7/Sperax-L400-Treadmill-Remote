@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test \"web/test/*.test.mjs\"",
     "lint": "eslint web",
-    "e2e": "node web/e2e/demo.e2e.mjs"
+    "e2e": "node web/e2e/demo.e2e.mjs",
+    "e2e:bundle": "node web/e2e/demo.e2e.mjs --bundle"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
