@@ -71,3 +71,66 @@ export function toCsv(records) {
     .map(row => row.map(csvCell).join(','))
     .join('\r\n') + '\r\n';
 }
+
+// ---------------- Storage ----------------
+// localStorage, with every access in try/catch: it can be missing, blocked (private mode,
+// sandboxed frames, site data off) or full. Walks are then kept in memory until the page closes.
+
+export const STORAGE_KEY = 'l400.history.v1';
+export const MAX_RECORDS = 1000;   // about 250 KB; the oldest walks drop off first
+
+/** window.localStorage, or null if the browser refuses access. */
+export function defaultStorage() {
+  try { return globalThis.localStorage ?? null; } catch { return null; }
+}
+
+export class HistoryStore {
+  constructor(storage = defaultStorage()) {
+    this.storage = storage;
+    this.mem = [];               // last known list: the fallback when storage fails
+    this.persistent = !!storage; // false once a read or write has failed
+    this.mem = this.readRaw();
+  }
+
+  // Raw entries, including ones from a newer schema, so saving never drops them.
+  // After a failed write, memory holds walks storage doesn't have, so it wins until a write succeeds.
+  readRaw() {
+    if (!this.storage || !this.persistent) return this.mem;
+    try {
+      const v = JSON.parse(this.storage.getItem(STORAGE_KEY) ?? '[]');
+      return Array.isArray(v) ? v : [];
+    } catch {
+      this.persistent = false;
+      return this.mem;
+    }
+  }
+
+  writeRaw(list) {
+    this.mem = list;
+    if (!this.storage) return false;
+    try {
+      if (list.length) this.storage.setItem(STORAGE_KEY, JSON.stringify(list));
+      else this.storage.removeItem(STORAGE_KEY);
+      this.persistent = true;
+      return true;
+    } catch {
+      this.persistent = false;
+      return false;
+    }
+  }
+
+  /** Walks this version understands, newest first. */
+  list() {
+    return this.readRaw().filter(isRecord).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }
+
+  /** Add or update (same id) a walk. Returns true if it reached storage. */
+  save(record) {
+    const list = this.readRaw().filter(r => r?.id !== record.id);
+    list.push(record);
+    list.sort((a, b) => String(a?.startedAt).localeCompare(String(b?.startedAt)));
+    return this.writeRaw(list.slice(-MAX_RECORDS));
+  }
+
+  clear() { return this.writeRaw([]); }
+}
