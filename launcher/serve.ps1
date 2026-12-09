@@ -9,7 +9,7 @@ if (-not $Root) {
   $Root = if (Test-Path (Join-Path $PSScriptRoot 'app')) { Join-Path $PSScriptRoot 'app' } else { Join-Path $PSScriptRoot '..\web' }
 }
 $Root = (Resolve-Path $Root).Path.TrimEnd('\') + '\'
-$types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.json' = 'application/json'; '.css' = 'text/css' }
+$types = @{ '.html' = 'text/html; charset=utf-8'; '.js' = 'text/javascript; charset=utf-8'; '.json' = 'application/json'; '.css' = 'text/css'; '.svg' = 'image/svg+xml' }
 
 $listener = $null
 foreach ($p in $Port..($Port + 20)) {

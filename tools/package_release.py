@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 TOP = "L400-Remote"
 LAUNCHER = ["Start L400 Remote.cmd", "Start L400 Remote.command", "serve.ps1", "README.txt"]
 EXECUTABLE = {"Start L400 Remote.command"}
-APP = ["index.html", "remote.html", "remote.css", "install.html", "remote.js", "ftms.js"]
+APP = ["index.html", "remote.html", "remote.css", "icon.svg", "install.html", "remote.js", "ftms.js"]
 
 
 def add(z: zipfile.ZipFile, src: Path, dest: str, executable: bool = False) -> None:
