@@ -230,20 +230,31 @@ export class Remote {
 }
 
 /**
+ * Treadmills the demo can simulate. `metres`: distance covered per raw speed unit per hour.
+ * `l400` is the real one (0x2AD4 = 3c 00 7c 01 0a 00, speeds in 0.01 mph). `kmh` is a
+ * hypothetical walking pad that follows the FTMS spec: 1.0-6.0 km/h in 0.01 km/h.
+ */
+export const SIM_PROFILES = Object.freeze({
+  l400: Object.freeze({ name: 'L400 (mph)', range: DEFAULT_RANGE, metres: 16.09344 }),
+  kmh: Object.freeze({ name: 'km/h walking pad', range: Object.freeze({ min: 100, max: 600, step: 10 }), metres: 10 }),
+});
+
+/**
  * A simulated L400 for demo mode, behaving like the real one in our logs:
- * START needs Request Control first, ~3.5 s countdown, belt starts at 0.6 mph,
- * ramps ~0.5 mph/s, Treadmill Data once a second, STOP ramps down to idle.
+ * START needs Request Control first, ~3.5 s countdown, belt starts at its minimum speed,
+ * ramps 0.5 units/s, Treadmill Data once a second, STOP ramps down to idle.
+ * Pass `profile: SIM_PROFILES.kmh` to simulate a treadmill that reports a km/h range.
  */
 export class SimTreadmill {
   // Timers are wrapped: browsers throw "Illegal invocation" if setInterval is called as a method of another object.
-  constructor({ onCp, onStatus, onData, now = () => Date.now(), timers = {
+  constructor({ onCp, onStatus, onData, profile = SIM_PROFILES.l400, now = () => Date.now(), timers = {
     setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t),
     setInterval: (f, ms) => setInterval(f, ms), clearInterval: t => clearInterval(t),
   } }) {
-    Object.assign(this, { onCp, onStatus, onData, now, timers });
+    Object.assign(this, { onCp, onStatus, onData, profile, now, timers });
     this.state = 'idle';            // idle | countdown | running | stopping
     this.control = false;
-    this.speed = 0;                 // 0.01 mph
+    this.speed = 0;                 // raw: 0.01 mph on the L400
     this.setpoint = 0;
     this.dist = 0;
     this.elapsed = 0;
@@ -254,6 +265,11 @@ export class SimTreadmill {
 
   close() { this.timers.clearInterval(this.iv); }
   trainingIdle() { return this.state === 'idle'; }
+  /** Supported Speed Range (0x2AD4) as the treadmill would answer a read. */
+  readSpeedRange() {
+    const { min, max, step } = this.profile.range;
+    return Uint8Array.of(min & 0xff, min >> 8, max & 0xff, max >> 8, step & 0xff, step >> 8);
+  }
 
   later(ms, fn) { this.timers.setTimeout(fn, ms); }
   reply(op, r) { this.later(40, () => this.onCp(Uint8Array.of(0x80, op, r))); }
@@ -274,7 +290,7 @@ export class SimTreadmill {
       this.reply(op, 1); this.status(0x02, 0x01); this.state = 'stopping'; this.setpoint = 0;
     } else if (op === OP.SET_SPEED) {
       const v = d[1] | (d[2] << 8);
-      if (v < RAW_MIN || v > RAW_MAX) { this.reply(op, 3); return; }
+      if (v < this.profile.range.min || v > this.profile.range.max) { this.reply(op, 3); return; }
       this.reply(op, 1);
       if (this.state === 'running') { this.setpoint = v; this.status(0x05, v & 0xff, v >> 8); }
     } else {
@@ -286,13 +302,14 @@ export class SimTreadmill {
     const t = this.now(), dt = (t - this.last) / 1000;
     this.last = t;
     if (this.state === 'countdown' && t >= this.cdUntil) {
-      this.state = 'running'; this.speed = RAW_MIN; this.setpoint = RAW_MIN; this.status(0x05, RAW_MIN, 0);
+      const min = this.profile.range.min;
+      this.state = 'running'; this.speed = min; this.setpoint = min; this.status(0x05, min & 0xff, min >> 8);
     }
     if (this.state === 'running' || this.state === 'stopping') {
       const d = this.setpoint - this.speed, max = 50 * dt;
       this.speed += Math.max(-max, Math.min(max, d));
       if (this.state === 'stopping' && this.speed <= 0) { this.speed = 0; this.state = 'idle'; this.status(0x01); }
-      this.dist += (this.speed / 100) * 1609.344 / 3600 * dt;
+      this.dist += this.speed * this.profile.metres / 3600 * dt;
     }
     this.secAcc += dt;
     if (this.secAcc >= 1) {

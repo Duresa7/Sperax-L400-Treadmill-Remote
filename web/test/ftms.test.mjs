@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtTime, Remote, SimTreadmill, RAW_MAX } from '../ftms.js';
+import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtTime, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -231,6 +231,45 @@ test('end to end against the simulated treadmill', async t => {
   await r.stop();
   await run(4000);
   assert.equal(r.running, false);
+  assert.equal(sim.state, 'idle');
+  sim.close();
+});
+
+test('the simulated treadmills report their speed ranges like the real L400 does', () => {
+  const noop = () => {};
+  const l400 = new SimTreadmill({ onCp: noop, onStatus: noop, onData: noop });
+  assert.deepEqual([...l400.readSpeedRange()], [...bytes('3c 00 7c 01 0a 00')]);   // recon/gatt_notes.md
+  l400.close();
+  const kmh = new SimTreadmill({ onCp: noop, onStatus: noop, onData: noop, profile: SIM_PROFILES.kmh });
+  assert.deepEqual(parseSpeedRange(kmh.readSpeedRange()), { min: 100, max: 600, step: 10 });
+  kmh.close();
+});
+
+test('end to end against a simulated km/h treadmill', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let sim;
+  const r = new Remote({ write: async b => { sim.write(b); return true; } });
+  sim = new SimTreadmill({ onCp: b => r.onCp(b), onStatus: b => r.onStatus(b), onData: b => r.onData(b), profile: SIM_PROFILES.kmh });
+  const run = async ms => { for (let i = 0; i < ms / 50; i++) { t.mock.timers.tick(50); await r.tick(); } };
+
+  r.setSpeedRange(parseSpeedRange(sim.readSpeedRange()));
+  sim.write(cmd.requestControl());
+  await r.onConnected(sim.trainingIdle());
+  assert.equal(r.speedRange.unit, 'km/h');
+  assert.equal(r.speedRange.unusual, true);
+  await r.start();
+  await run(5000);
+  assert.equal(r.running, true);
+  assert.equal(r.speedRaw, 100, 'belt starts at the km/h minimum');
+
+  for (let i = 0; i < 80; i++) r.adjust(+1);   // far past the top: clamped to 6.0
+  await run(15000);
+  assert.equal(r.target, 600);
+  assert.equal(r.speedRaw, 600);
+  assert.equal(r.refused, null, 'the treadmill never saw an out-of-range speed');
+
+  await r.stop();
+  await run(15000);
   assert.equal(sim.state, 'idle');
   sim.close();
 });
