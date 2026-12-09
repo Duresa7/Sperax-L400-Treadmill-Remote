@@ -38,4 +38,6 @@ Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may w
 
 How it works, the Bluetooth protocol, building the firmware, and running the tests: [docs/how-it-works.md](docs/how-it-works.md).
 
+To host the browser remote on your own website, use `L400-Remote-web.zip` from a [release](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/releases/latest). It holds static files with no build step. [web/HEADERS.md](web/HEADERS.md) lists the headers and rules the site needs.
+
 Not affiliated with Lysole or Sperax. Use at your own risk.
