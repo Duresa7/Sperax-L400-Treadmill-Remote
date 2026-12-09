@@ -134,3 +134,68 @@ export class HistoryStore {
 
   clear() { return this.writeRaw([]); }
 }
+
+// ---------------- Recorder ----------------
+
+/**
+ * Turns the remote's state into walk records. Call observe() on every UI tick with
+ * { connected, running, lost, paused, distanceM, elapsedS } (a Remote has all but `paused`).
+ *
+ * - A walk opens when the belt is confirmed running, and closes when it stops while connected
+ *   (STOP or timer end). Starts that never moved the belt (no time, no distance) are not saved.
+ * - Link lost: the walk is saved at once and kept open. After reconnecting, the auto-STOP closes
+ *   it with the final numbers. Saves reuse the walk's id, so the record is updated, not duplicated.
+ * - While `paused` is true the walk stays open. Treadmill counters that restart from 0 in between
+ *   are added to what came before, so a paused walk is one record.
+ * - checkpoint() saves without closing (page hidden); finish() closes (leaving the remote).
+ */
+export class WalkRecorder {
+  constructor({ onSave, now = () => Date.now(), unit = 'mi' }) {
+    Object.assign(this, { onSave, now, unit });
+    this.walk = null;
+  }
+
+  get open() { return this.walk !== null; }
+
+  observe({ connected, running, lost = false, paused = false, distanceM = 0, elapsedS = 0 }) {
+    const w = this.walk;
+    if (!w) {
+      if (connected && running) {
+        this.walk = { id: newId(), startedAt: this.now(), baseS: 0, baseM: 0, lastS: elapsedS, lastM: distanceM, savedLost: false };
+      }
+      return;
+    }
+    if (connected) {
+      if (elapsedS < w.lastS || distanceM < w.lastM) { w.baseS += w.lastS; w.baseM += w.lastM; }   // counters restarted
+      w.lastS = elapsedS; w.lastM = distanceM;
+      w.savedLost = false;
+      if (!running && !paused) this.finish();
+    } else if (lost && !w.savedLost) {
+      w.savedLost = true;
+      this.checkpoint();
+    }
+  }
+
+  /** The open walk as a record (null if none, or nothing worth saving yet). */
+  current() {
+    const w = this.walk;
+    if (!w) return null;
+    const t = this.now(), s = w.baseS + w.lastS, m = w.baseM + w.lastM;
+    if (s <= 0 && m <= 0) return null;
+    // No elapsed time from the treadmill but some distance: fall back to the wall clock.
+    const durationS = s > 0 ? s : (t - w.startedAt) / 1000;
+    return makeRecord({ id: w.id, startedAt: w.startedAt, endedAt: t, durationS, distanceM: m, unit: this.unit });
+  }
+
+  checkpoint() {
+    const r = this.current();
+    if (r) this.onSave(r);
+    return r;
+  }
+
+  finish() {
+    const r = this.checkpoint();
+    this.walk = null;
+    return r;
+  }
+}
