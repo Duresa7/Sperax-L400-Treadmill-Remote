@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage, WalkRecorder } from '../history.js';
+import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage, WalkRecorder, fmtDuration, csvFileName } from '../history.js';
 import { Remote, SimTreadmill, cmd } from '../ftms.js';
 
 const T0 = Date.UTC(2026, 11, 9, 7, 30, 0);   // 2026-12-09T07:30:00Z
@@ -274,4 +274,11 @@ test('the recorder works against the simulated treadmill', async () => {
   assert.equal(saved.length, 1);
   assert.ok(saved[0].durationS >= 59 && saved[0].durationS <= 61, `durationS ${saved[0].durationS}`);
   assert.ok(saved[0].avgSpeed > 0.5 && saved[0].avgSpeed < 0.7, `avgSpeed ${saved[0].avgSpeed}`);
+});
+
+test('durations and CSV file names', () => {
+  assert.equal(fmtDuration(0), '0:00');
+  assert.equal(fmtDuration(605), '10:05');
+  assert.equal(fmtDuration(3725), '1:02:05');
+  assert.equal(csvFileName(new Date(2026, 0, 5, 23, 59)), 'l400-walks-2026-01-05.csv');
 });
