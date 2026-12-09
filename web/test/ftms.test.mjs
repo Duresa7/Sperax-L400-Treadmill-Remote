@@ -120,6 +120,66 @@ test('nothing is sent when + is pressed at the 3.8 mph limit', async () => {
   assert.deepEqual(sent, []);
 });
 
+test('+ and - stop at the range a km/h treadmill reports', async () => {
+  const { r, sent, advance } = harness();
+  r.setSpeedRange(parseSpeedRange(bytes('64 00 58 02 0a 00')));   // 1.0-6.0
+  assert.equal(r.target, 100, 'an untouched target moves to the new minimum');
+  assert.equal(r.speedRange.unit, 'km/h');
+  assert.equal(r.speedRange.unusual, true);
+  await r.onConnected(false);
+  r.onData(bytes('86 04 64 00'));
+  r.adjust(-1);
+  assert.equal(r.target, 100);
+  for (let i = 0; i < 80; i++) r.adjust(+1);
+  assert.equal(r.target, 600);
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['SPEED 6.0']);
+  r.adjust(+1);
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['SPEED 6.0'], 'nothing more is sent at the limit');
+});
+
+test('a target outside a new range is clamped, and never sent unclamped', async () => {
+  const { r, sent, advance } = harness();
+  for (let i = 0; i < 30; i++) r.adjust(+1);   // offline preset 3.6
+  assert.equal(r.target, 360);
+  r.setSpeedRange({ min: 50, max: 250, step: 10 });
+  assert.equal(r.target, 250);
+  await r.onConnected(false);
+  r.onData(bytes('86 04 64 00'));
+  r.target = 999; r.dirty = true;              // even if something sets it out of range
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['SPEED 2.5']);
+});
+
+test("a treadmill target outside the reported range is ignored", async () => {
+  const { r, advance } = harness();
+  r.setSpeedRange({ min: 100, max: 600, step: 10 });
+  await r.onConnected(false);
+  advance(2000);
+  r.onStatus(bytes('05 3c 00'));               // 60: below this unit's minimum
+  await r.tick();
+  assert.equal(r.target, 100);
+  r.onStatus(bytes('05 f4 01'));               // 500
+  await r.tick();
+  assert.equal(r.target, 500);
+});
+
+test('the speed step comes from the treadmill', async () => {
+  const { r } = harness();
+  r.setSpeedRange({ min: 100, max: 1600, step: 50 });
+  r.adjust(+1); r.adjust(+1);
+  assert.equal(r.target, 200);
+});
+
+test('a failed range read keeps the L400 limits', async () => {
+  const { r } = harness();
+  r.setSpeedRange(null);
+  assert.deepEqual(r.speedRange, { min: 60, max: 380, step: 10, unit: 'mph', unusual: false, source: 'fallback' });
+  for (let i = 0; i < 40; i++) r.adjust(+1);
+  assert.equal(r.target, RAW_MAX);
+});
+
 test('losing the link mid-run sends STOP as soon as it reconnects', async () => {
   const { r, sent } = harness();
   await r.onConnected(false);                // belt already running
