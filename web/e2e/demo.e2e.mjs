@@ -1,5 +1,6 @@
 // End-to-end smoke test: serve web/, open remote.html?demo in headless Chrome/Edge,
-// and drive the simulated treadmill through start, speed, link loss and auto-STOP.
+// and drive the simulated treadmill through start, speed, link loss and auto-STOP,
+// then check a simulated km/h treadmill (remote.html?demo=kmh) gets the unusual-range warning.
 // Fails on any JavaScript error. Run: npm run e2e   (set CHROME=path if not auto-detected)
 //
 // --bundle (npm run e2e:bundle): build L400-Remote-web.zip with tools/package_web.py, unzip it, and serve
@@ -87,7 +88,10 @@ try {
     speed: Number(document.getElementById('speed').textContent) || 0,
     target: document.getElementById('target').textContent,
     running: document.getElementById('start').textContent === 'RUNNING',
-    lost: document.getElementById('lost').classList.contains('on') })`) ?? 'null');   // null while the page is still loading
+    lost: document.getElementById('lost').classList.contains('on'),
+    unit: document.querySelector('.unit').textContent,
+    dist: document.getElementById('dist').textContent,
+    rangeWarn: document.getElementById('rangeWarn').classList.contains('on') })`) ?? 'null');   // null while the page is still loading
   const tap = sel => evaluate(`(() => { const b = document.querySelector('${sel}'); const o = { bubbles: true, pointerId: 1 };
     b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new PointerEvent('pointerup', o)); b.click(); })()`);
   const waitFor = async (what, pred, ms) => {
@@ -100,9 +104,11 @@ try {
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('securitypolicyviolation',
     e => console.error('CSP blocked', e.violatedDirective, e.blockedURI))` });
   await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo` : `${base}/remote.html?demo` });
-  await waitFor('demo connected', s => s.status === 'Demo · Connected', 5000);
+  const l400 = await waitFor('demo connected', s => s.status === 'Demo · Connected', 5000);
   assert.equal(await evaluate(`getComputedStyle(document.getElementById('stop')).backgroundColor`), 'rgb(220, 38, 38)',
     'remote.css did not load: STOP should be red');
+  assert.equal(l400.unit, 'mph', 'the L400 range means mph');
+  assert.equal(l400.rangeWarn, false, 'no range warning for the L400');
 
   for (let i = 0; i < 8; i++) await tap('#plus');            // preset 1.4 mph before starting
   await waitFor('preset shows 1.4', s => s.target === '1.4', 2000);
@@ -118,6 +124,20 @@ try {
   await waitFor('running again', s => s.running && s.speed > 0, 12000);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))`);   // Space = STOP
   await waitFor('stopped by the Space key', s => !s.running, 3000);
+
+  // A treadmill reporting 1.0-6.0: km/h, a visible warning, and + stops at 6.0.
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo=kmh` : `${base}/remote.html?demo=kmh` });
+  const kmh = await waitFor('km/h demo connected', s => s.status === 'Demo · Connected', 5000);
+  assert.equal(kmh.unit, 'km/h');
+  assert.equal(kmh.target, '1.0', 'target starts at the reported minimum');
+  assert.match(kmh.dist, / km$/);
+  assert.equal(kmh.rangeWarn, true, 'unusual range warning is shown');
+  for (let i = 0; i < 60; i++) await tap('#plus');
+  await waitFor('target clamped to 6.0', s => s.target === '6.0', 2000);
+  await tap('#plus');
+  assert.equal((await ui()).target, '6.0');
+  await tap('#demoUnit');                                    // back to the L400 from the demo tools
+  await waitFor('switched to the L400', s => s.status === 'Demo · Connected' && s.unit === 'mph' && !s.rangeWarn && s.target === '0.6', 5000);
 
   assert.deepEqual(errors, [], 'page threw JavaScript errors');
   assert.deepEqual(notFound, [], 'page asked for files that are not there (absolute URLs?)');
