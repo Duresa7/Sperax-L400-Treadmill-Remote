@@ -67,6 +67,19 @@
   Speeds are <span class="unit">mph</span> (<span class="rangeText">0.6–3.8</span>). The treadmill's power switch is always the emergency stop: keep it within reach.
 </p>
 
+<details class="card history" id="history">
+  <summary><span class="cap">Past walks</span> <span id="historyCount"></span></summary>
+  <div class="hbody">
+    <p id="historyNote"></p>
+    <div class="hactions">
+      <button class="hbtn" id="historyCsv" type="button">Download CSV</button>
+      <button class="hbtn" id="historyClear" type="button">Delete all</button>
+    </div>
+    <p id="historyEmpty">No walks yet. Each walk is added here when the belt stops.</p>
+    <ol id="historyList"></ol>
+  </div>
+</details>
+
 <script type="module" src="remote.js"></script>
 </body>
 </html>

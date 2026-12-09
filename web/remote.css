@@ -48,7 +48,21 @@ main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); ga
 #rangeWarn.on { display: block; }
 #rangeWarn a { color: var(--step); font-weight: 600; }
 #demoTools { display: none; } #demoTools.on { display: inline-flex; gap: 8px; }
+/* Past walks: below everything, collapsed by default, and the list scrolls inside a short box
+so opening it never pushes STOP out of reach. */
+.history { max-width: 1060px; margin: 0 auto 24px; padding: 0; width: calc(100% - 40px); }
+.history summary { padding: 16px 22px; cursor: pointer; }
+.history summary:focus-visible { outline: 3px solid var(--step); outline-offset: -3px; }
+#historyCount { color: var(--dim); font-weight: 600; }
+.hbody { padding: 0 22px 18px; }
+#historyNote { color: var(--dim); font-size: 14px; margin: 0 0 12px; }
+.hactions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.hbtn:disabled { opacity: .45; cursor: not-allowed; }
+#historyEmpty { margin: 0; color: var(--dim); }
+#historyList { list-style: none; margin: 0; padding: 0; max-height: min(40vh, 320px); overflow-y: auto; font-variant-numeric: tabular-nums; }
+#historyList li { padding: 8px 0; border-top: 1px solid var(--line); }
 @media (max-width: 760px) {
+.history { width: calc(100% - 32px); margin-bottom: 16px; }
   header { padding: 12px 16px; }
   main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
   .controls { grid-template-rows: auto auto; }

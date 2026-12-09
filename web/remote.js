@@ -1,5 +1,6 @@
 // Browser remote: Web Bluetooth + UI. Protocol and safety logic live in ftms.js.
 import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, parseSpeedRange, fmtMph, fmtTime, fmtDistance, hex } from './ftms.js';
+import { HistoryStore, HistoryView, WalkRecorder, STORAGE_KEY } from './history.js';
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -7,6 +8,32 @@ const log = (...a) => console.log('[L400]', ...a);
 
 let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null, demoProfile = 'l400';
 const hooked = new WeakSet();
+
+// ---------------- Session history (this device only) ----------------
+const walks = new HistoryStore();                 // localStorage, or memory if the browser blocks it
+const demoWalks = new HistoryStore(null);         // demo walks: memory only, never saved
+const historyView = new HistoryView({
+  store: walks,
+  els: { count: $('historyCount'), list: $('historyList'), empty: $('historyEmpty'), note: $('historyNote'), csv: $('historyCsv'), clear: $('historyClear') },
+});
+let walkMode = null;                              // mode the open walk started in: picks its store
+const recorder = new WalkRecorder({
+  onSave: rec => {
+    const store = walkMode === 'demo' ? demoWalks : walks;
+    if (!store.save(rec) && store === walks) log('walk kept in memory only: storage unavailable');
+    historyView.render();
+  },
+});
+function recordWalk() {
+  if (!mode || !remote) return;
+  if (!recorder.open) walkMode = mode;
+  recorder.observe(remote);
+}
+// Hidden pages may never come back (closed tab, killed app): save the open walk now, keep it open.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') recorder.checkpoint(); });
+window.addEventListener('pagehide', () => recorder.checkpoint());
+// Another tab saved or deleted walks.
+window.addEventListener('storage', e => { if (e.key === STORAGE_KEY || e.key === null) historyView.render(); });
 
 // Serialize Control Point writes: Web Bluetooth rejects overlapping GATT operations.
 let queue = Promise.resolve();
@@ -21,6 +48,7 @@ function bleWrite(bytes, label) {
 }
 
 function newRemote(write) {
+  recorder.finish();                              // a walk never spans two remotes
   remote = new Remote({ write, log });
   return remote;
 }
@@ -92,6 +120,7 @@ async function disconnect() {
   if (mode === 'ble' && remote?.running) await remote.stop();   // never leave the belt running unattended
   if (mode === 'ble' && device?.gatt.connected) device.gatt.disconnect();
   stopDemo();
+  recorder.finish();                              // save the walk now: the remote is going away
   mode = null; cp = null; keepAwake(false);
   showButtons();
 }
@@ -105,6 +134,7 @@ function startDemo() {
   if (mode === 'ble') return;
   stopDemo();
   mode = 'demo';
+  historyView.use(demoWalks, { demo: true });
   const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b), profile: SIM_PROFILES[demoProfile] });
   newRemote(async b => { if (!remote.connected) return false; s.write(b); return true; });
   s.write(cmd.requestControl());
@@ -116,7 +146,10 @@ function switchDemoTreadmill() {
   demoProfile = demoProfile === 'kmh' ? 'l400' : 'kmh';
   startDemo();
 }
-function stopDemo() { if (sim) { sim.close(); sim = null; } if (mode === 'demo') mode = null; }
+function stopDemo() {
+  if (sim) { sim.close(); sim = null; }
+  if (mode === 'demo') { recorder.finish(); mode = null; historyView.use(walks); }
+}
 function dropLink() {
   if (mode !== 'demo' || !remote?.connected) return;
   remote.onDisconnected();
@@ -166,6 +199,7 @@ setInterval(async () => {
   ticking = true;
   try { await remote.tick(); } finally { ticking = false; }
   render();
+  recordWalk();
 }, 80);
 
 // ---------------- Input ----------------
