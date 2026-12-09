@@ -53,15 +53,15 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 ## CI
 
-[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it; tags always run. To run it by hand: Actions → CI → Run workflow.
+[.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it, except `web/HEADERS.md`, which ships in the web bundle. Tags always run. To run it by hand: Actions → CI → Run workflow.
 
-1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP.
-2. **Python tools:** ruff + pytest (real packets from the L400 log).
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
+2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer.
-4. **Download bundle:** packs the pages, the launchers and both firmware images into `L400-Remote.zip` (`tools/package_release.py`), kept as a run artifact.
-5. **On a `v*` tag:** creates a GitHub Release with the zip and the two `.bin` files attached.
+4. **Download bundle:** packs the pages, the launchers and both firmware images into `L400-Remote.zip` (`tools/package_release.py`), and the remote alone into `L400-Remote-web.zip` for hosting on a website (`tools/package_web.py`). Both are kept as run artifacts.
+5. **On a `v*` tag:** creates a GitHub Release with both zips and the two `.bin` files attached.
 
-To release: `git tag v0.2.0 && git push origin v0.2.0`. There is deliberately no website: everything runs locally from the zip.
+To release: `git tag v0.2.0 && git push origin v0.2.0`. The firmware installer and the board-settings page only run locally from the zip. Only the remote is meant to be hosted online, from `L400-Remote-web.zip`: see [web/HEADERS.md](../web/HEADERS.md).
 
 ## Safety rules for changes
 
