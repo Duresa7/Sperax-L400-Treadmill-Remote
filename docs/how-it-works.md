@@ -13,6 +13,7 @@ The L400 speaks the standard Bluetooth **Fitness Machine Service (FTMS, 0x1826)*
 | Stop | `08 01` | `80 08 01`, status `02 01`, ramps down, then status `01` |
 
 - **Speed units are 0.01 mph** on the L400 (the spec says 0.01 km/h). The Supported Speed Range reads 60–380, i.e. 0.6–3.8 mph, matching the manual.
+- **Every remote reads Supported Speed Range (`0x2AD4`) on connect** (read only): three u16 LE values, min/max/step. 60–380 is taken as the L400's mph firmware. Any other range is taken as km/h, as the spec says, and the remote shows an "unusual speed range" warning asking the user to check the treadmill's display and send a treadmill report. A failed or nonsensical read (short, zero min, max ≤ min, zero step) keeps 60/380/10. Steps below 10 (0.1) are rounded up to 10.
 - Connect **by name** (`SPERAX_L400_…`): the address is a non-resolvable private one.
 - Treadmill Data (`0x2ACD`, flags `0x0486`) arrives about once a second: speed, average speed, 24-bit distance in metres, energy (unused), elapsed seconds.
 
@@ -22,7 +23,8 @@ The same state machine runs in the two firmwares (`firmware/*/src/main.cpp`) and
 
 - The belt counts as **running only after the treadmill confirms START** (`80 07 01` or status `04`).
 - A target set before START (or during the countdown) is sent **once the belt is moving**.
-- Speed writes are coalesced to **one every 250 ms**; presses at the 0.6/3.8 limits send nothing.
+- Every target and every speed write is **clamped to the reported range**; presses at its limits send nothing.
+- Speed writes are coalesced to **one every 250 ms**.
 - The treadmill's own target (status `05`) is adopted only when we're not mid-change.
 - **Link lost while running:** show a warning, keep reconnecting, send STOP on reconnect.
 
@@ -67,5 +69,6 @@ To release: `git tag v0.2.0 && git push origin v0.2.0`. The firmware installer a
 
 - STOP must stay the biggest, always-visible control and act on touch-down.
 - Never send START, or any speed above the device range, without a user action.
-- Keep the clamp at 0.6–3.8 mph.
+- Keep the clamp to the range the treadmill reports, with 0.6–3.8 mph as the fallback.
+- Demo mode simulates the L400 (`remote.html?demo`) and a 1.0–6.0 km/h treadmill (`remote.html?demo=kmh`, or **Simulate a km/h treadmill**). Test range handling there, never on the belt.
 - Test with nobody on the belt and the power switch within reach.
