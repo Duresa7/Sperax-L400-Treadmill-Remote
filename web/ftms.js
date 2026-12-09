@@ -6,11 +6,14 @@
 // Nothing in here touches Bluetooth directly, so it runs unchanged in tests and demo mode.
 
 export const NAME_PREFIX = 'SPERAX_L400';
-export const UUID = { service: 0x1826, data: 0x2acd, trainingStatus: 0x2ad3, controlPoint: 0x2ad9, machineStatus: 0x2ada };
+export const UUID = { service: 0x1826, data: 0x2acd, trainingStatus: 0x2ad3, speedRange: 0x2ad4, controlPoint: 0x2ad9, machineStatus: 0x2ada };
 
+// Fallback speed range: what the L400 reports in Supported Speed Range (0x2AD4).
+// Used when the read fails or returns nonsense.
 export const RAW_MIN = 60;   // 0.6 mph
 export const RAW_MAX = 380;  // 3.8 mph
 export const RAW_STEP = 10;  // 0.1 mph
+export const DEFAULT_RANGE = Object.freeze({ min: RAW_MIN, max: RAW_MAX, step: RAW_STEP });
 
 export const OP = { REQUEST_CONTROL: 0x00, SET_SPEED: 0x02, START: 0x07, STOP_PAUSE: 0x08 };
 export const OP_NAME = { 0x00: 'REQUEST CONTROL', 0x02: 'SPEED', 0x07: 'START', 0x08: 'STOP' };
@@ -51,6 +54,32 @@ export function parseTreadmillData(bytes) {
   if (flags & 0x0200) i += 1;                     // METs
   if (flags & 0x0400) { if (!has(2)) return out; out.elapsedS = d[i] | (d[i + 1] << 8); }
   return out;
+}
+
+/**
+ * Supported Speed Range (0x2AD4): min, max, step as u16 LE (nominally 0.01 km/h).
+ * Returns { min, max, step }, or null if the value is too short or makes no sense
+ * (zero minimum, max not above min, zero step).
+ */
+export function parseSpeedRange(bytes) {
+  const d = u8(bytes);
+  if (d.length < 6) return null;
+  const min = d[0] | (d[1] << 8), max = d[2] | (d[3] << 8), step = d[4] | (d[5] << 8);
+  if (min === 0 || max <= min || step === 0) return null;
+  return { min, max, step };
+}
+
+/**
+ * Decide how to use a parsed speed range (or null when the read failed).
+ * The L400 reports 60-380, which only makes sense as 0.6-3.8 mph (its manual), so that
+ * range means mph. Anything else is taken as km/h, as the FTMS spec says, and flagged as
+ * unusual so the user checks it against the treadmill's own display.
+ * The step is at least 0.1 (10 raw), the smallest change the remotes can show.
+ */
+export function describeSpeedRange(range) {
+  if (!range) return { ...DEFAULT_RANGE, unit: 'mph', unusual: false, source: 'fallback' };
+  const l400 = range.min === RAW_MIN && range.max === RAW_MAX;
+  return { min: range.min, max: range.max, step: Math.max(range.step, 10), unit: l400 ? 'mph' : 'km/h', unusual: !l400, source: 'device' };
 }
 
 /** Control Point indication: 80 <op> <result>. */

@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cmd, parseTreadmillData, parseCpReply, fmtMph, fmtMiles, fmtTime, Remote, SimTreadmill, RAW_MAX } from '../ftms.js';
+import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtTime, Remote, SimTreadmill, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -29,6 +29,37 @@ test('parses a real Treadmill Data packet from the L400 log', () => {
 test('parses control point replies', () => {
   assert.deepEqual(parseCpReply(bytes('80 07 01')), { op: 7, result: 1 });
   assert.equal(parseCpReply(bytes('12 34')), null);
+});
+
+test('parses the Supported Speed Range the L400 reports', () => {
+  // recon/gatt_notes.md: 0x2AD4 = 3c 00 7c 01 0a 00
+  assert.deepEqual(parseSpeedRange(bytes('3c 00 7c 01 0a 00')), { min: 60, max: 380, step: 10 });
+  assert.deepEqual(parseSpeedRange(new DataView(bytes('ff 3c 00 7c 01 0a 00').buffer, 1)), { min: 60, max: 380, step: 10 });
+  assert.deepEqual(parseSpeedRange(bytes('64 00 58 02 0a 00')), { min: 100, max: 600, step: 10 });   // 1.0-6.0 km/h
+});
+
+test('rejects speed ranges that are short or make no sense', () => {
+  assert.equal(parseSpeedRange(bytes('3c 00 7c 01 0a')), null);      // truncated
+  assert.equal(parseSpeedRange(bytes('')), null);
+  assert.equal(parseSpeedRange(bytes('00 00 7c 01 0a 00')), null);   // zero minimum
+  assert.equal(parseSpeedRange(bytes('7c 01 3c 00 0a 00')), null);   // max below min
+  assert.equal(parseSpeedRange(bytes('3c 00 3c 00 0a 00')), null);   // max equals min
+  assert.equal(parseSpeedRange(bytes('3c 00 7c 01 00 00')), null);   // zero step
+});
+
+test('60-380 is the L400 in mph; anything else is km/h and flagged as unusual', () => {
+  assert.deepEqual(describeSpeedRange({ min: 60, max: 380, step: 10 }),
+    { min: 60, max: 380, step: 10, unit: 'mph', unusual: false, source: 'device' });
+  assert.deepEqual(describeSpeedRange({ min: 100, max: 600, step: 10 }),
+    { min: 100, max: 600, step: 10, unit: 'km/h', unusual: true, source: 'device' });
+  assert.equal(describeSpeedRange({ min: 50, max: 380, step: 10 }).unusual, true);
+  assert.equal(describeSpeedRange({ min: 100, max: 600, step: 1 }).step, 10, 'steps below 0.1 are rounded up to 0.1');
+  assert.equal(describeSpeedRange({ min: 100, max: 1600, step: 50 }).step, 50);
+});
+
+test('falls back to the L400 range when the read fails', () => {
+  assert.deepEqual(describeSpeedRange(null), { min: 60, max: 380, step: 10, unit: 'mph', unusual: false, source: 'fallback' });
+  assert.deepEqual(describeSpeedRange(parseSpeedRange(bytes('3c 00'))), describeSpeedRange(null));
 });
 
 test('formatting', () => {
