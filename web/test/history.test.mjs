@@ -46,7 +46,8 @@ test('ids are v4 uuids, with or without crypto.randomUUID', () => {
 });
 
 test('isRecord rejects junk and other schema versions', () => {
-  for (const x of [null, 1, 'x', {}, { ...makeRecord({ startedAt: T0, endedAt: T0, durationS: 1, distanceM: 1 }), schemaVersion: 2 }]) {
+  const ok = makeRecord({ startedAt: T0, endedAt: T0, durationS: 1, distanceM: 1 });
+  for (const x of [null, 1, 'x', {}, { ...ok, schemaVersion: 2 }, { ...ok, unit: 'toString' }, { ...ok, durationS: NaN }]) {
     assert.equal(isRecord(x), false);
   }
 });
