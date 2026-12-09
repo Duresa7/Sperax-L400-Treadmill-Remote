@@ -26,7 +26,7 @@ export const cmd = {
   speed: raw => Uint8Array.of(OP.SET_SPEED, raw & 0xff, (raw >> 8) & 0xff),
 };
 
-export const clampRaw = raw => Math.min(RAW_MAX, Math.max(RAW_MIN, raw));
+export const clampRaw = (raw, range = DEFAULT_RANGE) => Math.min(range.max, Math.max(range.min, raw));
 export const fmtMph = raw => `${Math.floor(raw / 100)}.${Math.floor((raw % 100) / 10)}`;
 export const fmtTime = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 export const fmtMiles = m => { const h = Math.floor(m * 100 / 1609); return `${Math.floor(h / 100)}.${String(h % 100).padStart(2, '0')}`; };
@@ -104,7 +104,8 @@ export class Remote {
     this.speedRaw = 0;
     this.distanceM = 0;
     this.elapsedS = 0;
-    this.target = RAW_MIN;
+    this.speedRange = describeSpeedRange(null);   // replaced by setSpeedRange() on connect
+    this.target = this.speedRange.min;
     this.dirty = false;            // target changed, needs sending
     this.applyOnRun = false;       // preset chosen before the belt moved
     this.lastUser = -1e9;
@@ -112,6 +113,21 @@ export class Remote {
     this.devTarget = null;         // target reported by the treadmill (status 0x05)
     this.refused = null;           // { op, code, at } last command the treadmill refused
   }
+
+  /**
+   * Use the range the treadmill reports (parseSpeedRange() of 0x2AD4, or null if the read
+   * failed). Call it on every connect, before onConnected(). An untouched target follows the
+   * new minimum; any other target is clamped into the new range.
+   */
+  setSpeedRange(range) {
+    const old = this.speedRange;
+    this.speedRange = describeSpeedRange(range);
+    this.target = this.target === old.min ? this.speedRange.min : this.clamp(this.target);
+    const { min, max, step, unit, unusual, source } = this.speedRange;
+    this.log(`speed range ${min}-${max} step ${step} (${source}): ${unit}${unusual ? ', looks unusual' : ''}`);
+  }
+
+  clamp(raw) { return clampRaw(raw, this.speedRange); }
 
   /** After subscribing + Request Control. `trainingIdle`: Training Status byte 1 === 0x01. */
   async onConnected(trainingIdle) {
@@ -161,7 +177,7 @@ export class Remote {
     const ok = await this.write(cmd.start(), 'START');
     if (ok) {                       // running is set when the treadmill confirms
       this.speedRaw = 0; this.elapsedS = 0; this.distanceM = 0;
-      this.applyOnRun = this.target !== RAW_MIN;
+      this.applyOnRun = this.target !== this.speedRange.min;
     }
     return ok;
   }
@@ -174,11 +190,11 @@ export class Remote {
 
   /** +1 / -1 step. Works offline too (sets the preset). */
   adjust(dir) {
-    const t = clampRaw(this.target + dir * RAW_STEP);
+    const t = this.clamp(this.target + dir * this.speedRange.step);
     if (t === this.target) return;  // already at the limit: nothing to send
     this.target = t;
     this.lastUser = this.now();
-    if (this.running && this.speedRaw >= RAW_MIN) this.dirty = true;   // belt moving: send
+    if (this.running && this.speedRaw >= this.speedRange.min) this.dirty = true;   // belt moving: send
     else if (this.running) this.applyOnRun = true;                      // countdown: apply once it moves
   }
 
@@ -188,16 +204,18 @@ export class Remote {
     // Adopt the treadmill's own target, but never while our own change is in flight.
     if (this.devTarget !== null) {
       const v = this.devTarget; this.devTarget = null;
-      if (!this.dirty && !this.applyOnRun && t - this.lastUser > 1500 && t - this.lastSend > 1500 && v >= RAW_MIN && v <= RAW_MAX) this.target = v;
+      const inRange = v >= this.speedRange.min && v <= this.speedRange.max;
+      if (!this.dirty && !this.applyOnRun && t - this.lastUser > 1500 && t - this.lastSend > 1500 && inRange) this.target = v;
     }
-    if (this.running && this.applyOnRun && this.speedRaw >= RAW_MIN) {
+    if (this.running && this.applyOnRun && this.speedRaw >= this.speedRange.min) {
       this.applyOnRun = false;
       this.dirty = this.target !== this.speedRaw;
     }
     if (this.dirty && t - this.lastSend > 250) {   // at most one speed write every 250 ms
       this.dirty = false;
       this.lastSend = t;
-      await this.write(cmd.speed(this.target), `SPEED ${fmtMph(this.target)}`);
+      const v = this.clamp(this.target);           // never send outside the reported range
+      await this.write(cmd.speed(v), `SPEED ${fmtMph(v)}`);
     }
   }
 
