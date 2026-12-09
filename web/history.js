@@ -199,3 +199,70 @@ export class WalkRecorder {
     return r;
   }
 }
+
+// ---------------- View ----------------
+
+const pad2 = n => String(n).padStart(2, '0');
+export const fmtDuration = s => {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return h ? `${h}:${pad2(m)}:${pad2(sec)}` : `${m}:${pad2(sec)}`;
+};
+const SPEED_UNIT = { mi: 'mph', km: 'km/h' };
+export const SHOW_MAX = 50;   // the list shows the latest walks; the CSV has all of them
+
+/** File name for the CSV, dated in local time: l400-walks-2026-12-09.csv */
+export const csvFileName = (d = new Date()) => `l400-walks-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}.csv`;
+
+/**
+ * The "Past walks" panel in remote.html. Uses textContent only: nothing in a record becomes markup.
+ * `els`: { count, list, empty, note, csv, clear }.
+ */
+export class HistoryView {
+  constructor({ els, store, doc = document }) {
+    Object.assign(this, { els, store, doc, demo: false });
+    els.csv.addEventListener('click', () => this.download());
+    els.clear.addEventListener('click', () => this.clearAll());
+    this.render();
+  }
+
+  /** Show another store: demo walks go to a memory-only one so they never mix with real walks. */
+  use(store, { demo = false } = {}) {
+    this.store = store; this.demo = demo;
+    this.render();
+  }
+
+  render() {
+    const { els } = this, walks = this.store.list();
+    els.count.textContent = walks.length ? `(${walks.length})` : '';
+    els.empty.hidden = walks.length > 0;
+    els.csv.disabled = els.clear.disabled = walks.length === 0;
+    els.note.textContent = this.demo ? 'Demo walks are shown here but not saved.'
+      : this.store.persistent ? `Kept in this browser only. Nothing is uploaded.${walks.length > SHOW_MAX ? ` Showing the latest ${SHOW_MAX} of ${walks.length}; the CSV has all of them.` : ''}`
+        : "This browser won't let the page save walks (storage is blocked or full). Walks from this visit are kept until you close the page: download the CSV to keep them.";
+    els.list.replaceChildren(...walks.slice(0, SHOW_MAX).map(w => {
+      const li = this.doc.createElement('li');
+      const when = new Date(w.startedAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+      li.textContent = `${when} · ${fmtDuration(w.durationS)} · ${w.distance.toFixed(2)} ${w.unit} · ${w.avgSpeed.toFixed(1)} ${SPEED_UNIT[w.unit]}`;
+      return li;
+    }));
+  }
+
+  download() {
+    const walks = this.store.list();
+    if (!walks.length) return;
+    const url = URL.createObjectURL(new Blob([toCsv(walks)], { type: 'text/csv;charset=utf-8' }));
+    const a = this.doc.createElement('a');
+    a.href = url; a.download = csvFileName();
+    this.doc.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  clearAll() {
+    const n = this.store.list().length;
+    if (!n) return;
+    const what = this.demo ? `the ${n} demo walk${n === 1 ? '' : 's'}` : `all ${n} saved walk${n === 1 ? '' : 's'} from this device`;
+    if (!confirm(`Delete ${what}? This can't be undone.`)) return;
+    this.store.clear();
+    this.render();
+  }
+}
