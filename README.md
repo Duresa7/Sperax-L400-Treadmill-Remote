@@ -20,7 +20,7 @@
 2. Keep the treadmill's **power switch within reach**. It is always the emergency stop.
 3. The treadmill talks to **one device at a time**. Close the Sperax app on your phone first.
 
-Every remote here has a big STOP button, limits speed to the treadmill's 0.6–3.8 mph, and if Bluetooth drops while the belt is running, it shows a warning, reconnects, and sends STOP.
+Every remote here has a big STOP button, limits speed to the range the treadmill reports (0.6–3.8 mph on the L400), and if Bluetooth drops while the belt is running, it shows a warning, reconnects, and sends STOP.
 
 ## What it's been tested with
 
@@ -32,7 +32,7 @@ Every remote here has a big STOP button, limits speed to the treadmill's 0.6–3
 | Browser remote (Chrome/Edge) | Demo mode tested; same logic as the touchscreen, not yet run on the belt |
 | Freenove ESP32-WROVER button remote | Builds and installs; not yet run on the belt |
 
-Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may work, but speeds could be in km/h instead of mph. Tried it on your treadmill? [Tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml), good or bad.
+Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may work, but speeds could be in km/h instead of mph: the remotes warn you when a treadmill's speed range doesn't look like the L400's. Tried it on your treadmill? [Tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml), good or bad.
 
 ## For developers
 

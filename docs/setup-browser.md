@@ -26,7 +26,7 @@ That's it. Next time, double-click **Start L400 Remote** and click Connect. Clos
 |---|---|
 | **START** | Starts the belt (3-second countdown, then 0.6 mph). |
 | **STOP** | Stops immediately. Also: **Space** or **Esc** on the keyboard. |
-| **+ / −** | Speed in 0.1 mph steps, 0.6 to 3.8 mph. Hold to change faster. Keyboard: **↑ / ↓**. |
+| **+ / −** | Speed in 0.1 mph steps, 0.6 to 3.8 mph (the range the treadmill reports). Hold to change faster. Keyboard: **↑ / ↓**. |
 | **Target** | Set it before pressing START and the belt goes to that speed once it starts moving. |
 
 The page keeps your screen awake while connected.
@@ -35,7 +35,7 @@ The page keeps your screen awake while connected.
 
 ## Try it without a treadmill
 
-Press **Try demo**. A simulated treadmill behaves like the real one, including the countdown. **Simulate link loss** shows what happens when Bluetooth drops mid-walk.
+Press **Try demo**. A simulated treadmill behaves like the real one, including the countdown. **Simulate link loss** shows what happens when Bluetooth drops mid-walk. **Simulate a km/h treadmill** shows what a non-L400 treadmill looks like, including the unusual-speed-range warning.
 
 ## Troubleshooting
 
@@ -46,6 +46,7 @@ Press **Try demo**. A simulated treadmill behaves like the real one, including t
 | "Could not connect" | Move closer, switch the treadmill off and on, try again. |
 | Nothing happens on START | The status line shows "Treadmill refused START" with a code: please [report it](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml) with that code. |
 | Windows: no Bluetooth chooser appears | Check Bluetooth is on in Windows settings. |
+| "Speed range looks unusual" | Your treadmill reports a speed range the L400 doesn't, so speeds are shown in km/h. Compare them with the treadmill's own display, and please [report your treadmill](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml). |
 
 ## Prefer a terminal? (Python)
 

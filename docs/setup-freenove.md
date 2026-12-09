@@ -56,6 +56,7 @@ Or build it yourself: `pip install platformio`, then `pio run -t upload` in `fir
 - **START/STOP** toggles; **STOP** always stops. Hold **+ / −** to change faster.
 - The LED on the ESP32 board (GPIO2): fast blink = searching, solid = connected, slow blink = belt running.
 - LCD: `READY set 2.4` or `RUN 2.1 >2.4 mph`, plus time and miles. `!! LINK LOST !!` means Bluetooth dropped mid-walk: it reconnects and sends STOP.
+- `Odd range: km/h?` means the treadmill reports a speed range the L400 doesn't, so speeds are shown in km/h. Compare them with the treadmill's own display, and please [report your treadmill](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml).
 
 ## Power
 
