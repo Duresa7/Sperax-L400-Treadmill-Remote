@@ -18,6 +18,10 @@ Setup guides: see the [README](https://github.com/Duresa7/Sperax-L400-Treadmill-
 
 For example with Espressif's official web flasher: https://espressif.github.io/esptool-js/ (Connect, address `0x0`, choose the file, Program).
 
+### Hosting the remote on a website
+
+`L400-Remote-web.zip` holds only the browser remote, as static files that work under any sub-path of an `https://` site. Its `HEADERS.md` lists the security headers to set, with snippets for Cloudflare and Next.js. The firmware installer isn't included.
+
 **Safety:** test START and STOP with nobody on the belt first. The treadmill's power switch is always the emergency stop.
 
 Tried it on your treadmill? [Tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml), good or bad.
