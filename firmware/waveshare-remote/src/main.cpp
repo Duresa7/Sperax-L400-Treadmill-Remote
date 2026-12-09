@@ -8,6 +8,8 @@
 // Screen: STOP is the biggest button and is always visible. START, SPEED -/+ (hold to
 // repeat), live speed / target / time / distance. If the link drops while the belt runs,
 // a red warning covers the readout; the remote reconnects and immediately sends STOP.
+// Speed is clamped to the range the treadmill reports in Supported Speed Range (0x2AD4);
+// the L400's 0.6-3.8 mph is the fallback if that read fails.
 //
 // Threads: LVGL runs in its own task (lvgl_v8_port). Touch callbacks only queue requests;
 // loop() does all BLE work and pushes state to the screen under the LVGL lock.
@@ -31,8 +33,15 @@ static const NimBLEUUID UUID_DATA((uint16_t)0x2ACD);
 static const NimBLEUUID UUID_CP((uint16_t)0x2AD9);
 static const NimBLEUUID UUID_STATUS((uint16_t)0x2ADA);
 static const NimBLEUUID UUID_TRAINING((uint16_t)0x2AD3);
+static const NimBLEUUID UUID_SPEED_RANGE((uint16_t)0x2AD4);
 
-static const uint16_t RAW_MIN = 60, RAW_MAX = 380, RAW_STEP = 10;  // 0.01 mph
+// Fallback speed range: what the L400 reports (60-380 step 10 = 0.6-3.8 mph).
+static const uint16_t RAW_MIN = 60, RAW_MAX = 380, RAW_STEP = 10;
+
+// Speed range in use (raw units: 0.01 mph or 0.01 km/h). Read from 0x2AD4 on every connect.
+static uint16_t rangeMin = RAW_MIN, rangeMax = RAW_MAX, rangeStep = RAW_STEP;
+static bool unitKmh = false;       // anything but the L400's 60-380 is taken as km/h (FTMS spec)
+static bool rangeUnusual = false;  // ...and flagged so the user checks the treadmill's display
 
 // ---------------- State (written from BLE callbacks) ----------------
 static NimBLEClient *client = nullptr;
@@ -49,6 +58,7 @@ static volatile int refusedOp = -1, refusedCode = 0;  // last CP command the tre
 static volatile uint32_t refusedAt = 0;
 
 static uint16_t targetRaw = RAW_MIN;
+static uint16_t clampSpeed(int raw) { return (uint16_t)constrain(raw, (int)rangeMin, (int)rangeMax); }
 static bool speedDirty = false;        // target changed, needs sending
 static bool applyTargetOnRun = false;  // send preset once the belt is moving
 static uint32_t lastSpeedSendMs = 0, lastUserSpeedMs = 0;
@@ -110,6 +120,29 @@ static void onData(NimBLERemoteCharacteristic *, uint8_t *d, size_t n, bool) {
   if (flags & 0x0400) { if (!has(2)) return; elapsedS = d[i] | (d[i + 1] << 8); i += 2; }
 }
 
+// ---------------- Speed range ----------------
+// Supported Speed Range (0x2AD4): min, max, step as u16 LE. 60-380 is the L400's mph firmware;
+// anything else is taken as km/h per the FTMS spec and flagged. A failed or nonsensical read
+// (too short, zero min, max <= min, zero step) keeps the L400 fallback.
+static void applySpeedRange(const uint8_t *d, size_t n) {
+  uint16_t oldMin = rangeMin;
+  uint16_t mn = 0, mx = 0, st = 0;
+  if (d && n >= 6) { mn = d[0] | (d[1] << 8); mx = d[2] | (d[3] << 8); st = d[4] | (d[5] << 8); }
+  bool valid = mn > 0 && mx > mn && st > 0;
+  if (valid) {
+    rangeMin = mn; rangeMax = mx; rangeStep = st < 10 ? 10 : st;  // 0.1 is the smallest step shown
+    unitKmh = rangeUnusual = !(mn == RAW_MIN && mx == RAW_MAX);
+  } else {
+    rangeMin = RAW_MIN; rangeMax = RAW_MAX; rangeStep = RAW_STEP;
+    unitKmh = rangeUnusual = false;
+  }
+  // An untouched target follows the new minimum; anything else is clamped into the range.
+  targetRaw = targetRaw == oldMin ? rangeMin : clampSpeed(targetRaw);
+  Serial.printf("Speed range %u-%u step %u (%s): %s%s\n", rangeMin, rangeMax, rangeStep,
+                valid ? "treadmill" : "fallback", unitKmh ? "km/h" : "mph",
+                rangeUnusual ? " - looks unusual, check the treadmill's display" : "");
+}
+
 // ---------------- Connection ----------------
 static bool connectTreadmill() {
   NimBLEScan *scan = NimBLEDevice::getScan();
@@ -157,6 +190,13 @@ static bool connectTreadmill() {
       Serial.printf("Training status 0x%02X -> %s\n", v.data()[1], running ? "belt active" : "idle");
     }
   }
+  // Supported Speed Range: read only.
+  if (auto *c = svc->getCharacteristic(UUID_SPEED_RANGE)) {
+    NimBLEAttValue v = c->readValue();
+    applySpeedRange(v.data(), v.size());
+  } else {
+    applySpeedRange(nullptr, 0);
+  }
   // Take control the way the PC did (the L400 replies 80 00 04 but needs this before START).
   const uint8_t rc[] = {0x00};
   cp->writeValue(rc, sizeof rc, true);
@@ -186,23 +226,23 @@ static void cmdStart() {
     speedRaw = 0;  // drop stale telemetry from the previous run
     elapsedS = 0;
     distanceM = 0;
-    applyTargetOnRun = targetRaw != RAW_MIN;
+    applyTargetOnRun = targetRaw != rangeMin;
   }
 }
 static void sendSpeed() {
-  const uint8_t p[] = {0x02, (uint8_t)(targetRaw & 0xFF), (uint8_t)(targetRaw >> 8)};
+  uint16_t v = clampSpeed(targetRaw);  // never send outside the reported range
+  const uint8_t p[] = {0x02, (uint8_t)(v & 0xFF), (uint8_t)(v >> 8)};
   char label[24];
-  snprintf(label, sizeof label, "SPEED %d.%d", targetRaw / 100, (targetRaw % 100) / 10);
+  snprintf(label, sizeof label, "SPEED %d.%d", v / 100, (v % 100) / 10);
   cpWrite(p, sizeof p, label);
 }
 static void adjustSpeed(int dir) {
-  int t = (int)targetRaw + dir * RAW_STEP;
-  uint16_t nt = (uint16_t)constrain(t, (int)RAW_MIN, (int)RAW_MAX);
+  uint16_t nt = clampSpeed((int)targetRaw + dir * (int)rangeStep);
   if (nt == targetRaw) return;  // already at the limit: nothing to send
   targetRaw = nt;
   lastUserSpeedMs = millis();
   // Belt moving: send now. Countdown or stopped: keep as a preset, applied once it moves.
-  if (running && speedRaw >= RAW_MIN) speedDirty = true;
+  if (running && speedRaw >= rangeMin) speedDirty = true;
   else if (running) applyTargetOnRun = true;
 }
 
@@ -213,7 +253,8 @@ static const lv_color_t C_BG = lv_color_hex(0x0f1318), C_PANEL = lv_color_hex(0x
                         C_STEP = lv_color_hex(0x2563eb), C_WARN = lv_color_hex(0xf59e0b),
                         C_OK = lv_color_hex(0x4ade80), C_LOST = lv_color_hex(0x991b1b);
 
-static lv_obj_t *uiStatus, *uiSpeed, *uiTarget, *uiTime, *uiDist, *uiStart, *uiStartLbl, *uiBanner;
+static lv_obj_t *uiStatus, *uiSpeedCap, *uiSpeed, *uiTarget, *uiTime, *uiDist, *uiStart, *uiStartLbl, *uiBanner,
+    *uiRangeWarn;
 
 static lv_obj_t *label(lv_obj_t *parent, const char *txt, const lv_font_t *f, lv_color_t c) {
   lv_obj_t *l = lv_label_create(parent);
@@ -268,7 +309,8 @@ static void buildUi() {
   lv_obj_align(uiStatus, LV_ALIGN_RIGHT_MID, -8, 0);
 
   // Left: readout + speed controls
-  lv_obj_set_pos(label(scr, "SPEED  mph", &lv_font_montserrat_20, C_DIM), 40, 88);
+  uiSpeedCap = label(scr, "SPEED  mph", &lv_font_montserrat_20, C_DIM);
+  lv_obj_set_pos(uiSpeedCap, 40, 88);
   uiSpeed = label(scr, "--", &lv_font_montserrat_48, C_TEXT);
   lv_obj_set_style_transform_pivot_x(uiSpeed, 0, 0);
   lv_obj_set_style_transform_pivot_y(uiSpeed, 0, 0);
@@ -290,6 +332,16 @@ static void buildUi() {
   lv_obj_set_pos(label(scr, "DISTANCE", &lv_font_montserrat_20, C_DIM), 340, 430);
   uiDist = label(scr, "0.00 mi", &lv_font_montserrat_48, C_TEXT);
   lv_obj_set_pos(uiDist, 340, 460);
+
+  // Unusual speed range (not the L400's 60-380): speeds are shown as km/h, so ask for a check.
+  // Kept left of x = 640 so it never covers START or STOP.
+  uiRangeWarn = label(scr,
+                      LV_SYMBOL_WARNING " Unusual speed range: shown as km/h.\n"
+                      "Check the treadmill's display. Please report it.",
+                      &lv_font_montserrat_20, C_WARN);
+  lv_obj_set_width(uiRangeWarn, 600);
+  lv_obj_set_pos(uiRangeWarn, 40, 530);
+  lv_obj_add_flag(uiRangeWarn, LV_OBJ_FLAG_HIDDEN);
 
   // Right: START, and STOP as the biggest target on the screen
   uiStart = button(664, 84, 336, 150, C_GO, "START", onStartEv, nullptr, &uiStartLbl);
@@ -320,7 +372,7 @@ static void updateUi(uint32_t now) {
   static uint32_t last = 0;
   if (now - last < 150) return;
   last = now;
-  static char prev[5][32];
+  static char prev[6][32];
   auto set = [](int i, lv_obj_t *o, const char *s) {
     if (strcmp(prev[i], s)) { strlcpy(prev[i], s, sizeof prev[i]); lv_label_set_text(o, s); }
   };
@@ -339,13 +391,15 @@ static void updateUi(uint32_t now) {
 
   if (conn) fmtMph(b, sizeof b, speedRaw); else strlcpy(b, "--", sizeof b);
   set(1, uiSpeed, b);
+  set(5, uiSpeedCap, unitKmh ? "SPEED  km/h" : "SPEED  mph");
   fmtMph(b, sizeof b, targetRaw);
   set(2, uiTarget, b);
   uint16_t el = elapsedS;
   snprintf(b, sizeof b, "%d:%02d", el / 60, el % 60);
   set(3, uiTime, b);
-  uint32_t hm = (uint32_t)(distanceM * 100UL / 1609UL);  // hundredths of a mile
-  snprintf(b, sizeof b, "%lu.%02lu mi", (unsigned long)(hm / 100), (unsigned long)(hm % 100));
+  // Distance in the speed unit: hundredths of a mile or of a km.
+  uint32_t hm = unitKmh ? (uint32_t)(distanceM / 10UL) : (uint32_t)(distanceM * 100UL / 1609UL);
+  snprintf(b, sizeof b, "%lu.%02lu %s", (unsigned long)(hm / 100), (unsigned long)(hm % 100), unitKmh ? "km" : "mi");
   set(4, uiDist, b);
 
   if (conn && !run) lv_obj_clear_state(uiStart, LV_STATE_DISABLED);
@@ -353,6 +407,8 @@ static void updateUi(uint32_t now) {
   lv_label_set_text(uiStartLbl, run ? "RUNNING" : "START");
   if (lost) lv_obj_clear_flag(uiBanner, LV_OBJ_FLAG_HIDDEN);
   else lv_obj_add_flag(uiBanner, LV_OBJ_FLAG_HIDDEN);
+  if (conn && rangeUnusual) lv_obj_clear_flag(uiRangeWarn, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(uiRangeWarn, LV_OBJ_FLAG_HIDDEN);
   lvgl_port_unlock();
 }
 
@@ -413,12 +469,12 @@ void loop() {
     devTargetNew = false;
     uint16_t t = devTarget;
     if (!speedDirty && !applyTargetOnRun && now - lastUserSpeedMs > 1500 &&
-        now - lastSpeedSendMs > 1500 && t >= RAW_MIN && t <= RAW_MAX)
+        now - lastSpeedSendMs > 1500 && t >= rangeMin && t <= rangeMax)
       targetRaw = t;
   }
   uint16_t sp = speedRaw;
   // Apply a preset chosen while stopped once the belt is moving after the countdown.
-  if (running && applyTargetOnRun && sp >= RAW_MIN) {
+  if (running && applyTargetOnRun && sp >= rangeMin) {
     applyTargetOnRun = false;
     speedDirty = targetRaw != sp;
   }
