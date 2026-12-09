@@ -1,15 +1,20 @@
 // End-to-end smoke test: serve web/, open remote.html?demo in headless Chrome/Edge,
 // and drive the simulated treadmill through start, speed, link loss and auto-STOP.
 // Fails on any JavaScript error. Run: npm run e2e   (set CHROME=path if not auto-detected)
-import { spawn } from 'node:child_process';
+//
+// --bundle (npm run e2e:bundle): build L400-Remote-web.zip with tools/package_web.py, unzip it, and serve
+// it from /l400/ with the headers from its HEADERS.md, as a host would. Then it also fails on any request
+// outside /l400/, any missing file and any CSP violation. Needs Python (set PYTHON=path if not found).
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const bundle = process.argv.includes('--bundle');
+const PREFIX = bundle ? '/l400/' : '/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
@@ -22,11 +27,33 @@ function findBrowser() {
   return found;
 }
 
+// The Cloudflare `_headers` snippet in HEADERS.md, as { name: value }.
+function documentedHeaders(md) {
+  const block = md.match(/```\r?\n\/l400\/\*\r?\n([\s\S]*?)```/);
+  if (!block) throw new Error('HEADERS.md has no Cloudflare _headers snippet');
+  return Object.fromEntries(block[1].split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(l => l.split(/: (.*)/s).slice(0, 2)));
+}
+
+function unpackBundle() {
+  const repo = fileURLToPath(new URL('../..', import.meta.url));
+  const python = process.env.PYTHON || (process.platform === 'win32' ? 'py' : 'python3');
+  const dir = mkdtempSync(join(tmpdir(), 'l400-bundle-'));
+  const zip = join(dir, 'L400-Remote-web.zip');
+  execFileSync(python, [join(repo, 'tools', 'package_web.py'), zip], { stdio: ['ignore', 'ignore', 'inherit'] });
+  execFileSync(python, ['-m', 'zipfile', '-e', zip, dir], { stdio: ['ignore', 'ignore', 'inherit'] });
+  const top = join(dir, 'L400-Remote-web');
+  return { dir, root: join(top, 'l400') + sep, headers: documentedHeaders(readFileSync(join(top, 'HEADERS.md'), 'utf8')) };
+}
+
+const site = bundle ? unpackBundle() : { root: fileURLToPath(new URL('..', import.meta.url)), headers: {} };
+const notFound = [];
 const server = createServer((req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^([/\\])+/, '');
-  const file = join(root, path || 'index.html');
-  if (!file.startsWith(root) || !existsSync(file)) { res.writeHead(404).end(); return; }
-  res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(readFileSync(file));
+  const url = new URL(req.url, 'http://x');
+  if (!url.pathname.startsWith(PREFIX)) { notFound.push(url.pathname); res.writeHead(404).end(); return; }
+  const path = normalize(decodeURIComponent(url.pathname.slice(PREFIX.length - 1))).replace(/^([/\\])+/, '');
+  const file = join(site.root, path || 'index.html');
+  if (!file.startsWith(site.root) || !existsSync(file)) { notFound.push(url.pathname); res.writeHead(404).end(); return; }
+  res.writeHead(200, { ...site.headers, 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(readFileSync(file));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
@@ -60,17 +87,19 @@ try {
     speed: Number(document.getElementById('speed').textContent) || 0,
     target: document.getElementById('target').textContent,
     running: document.getElementById('start').textContent === 'RUNNING',
-    lost: document.getElementById('lost').classList.contains('on') })`));
+    lost: document.getElementById('lost').classList.contains('on') })`) ?? 'null');   // null while the page is still loading
   const tap = sel => evaluate(`(() => { const b = document.querySelector('${sel}'); const o = { bubbles: true, pointerId: 1 };
     b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new PointerEvent('pointerup', o)); b.click(); })()`);
   const waitFor = async (what, pred, ms) => {
-    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const s = await ui(); if (pred(s)) return s; }
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const s = await ui(); if (s && pred(s)) return s; }
     throw new Error(`timed out waiting for: ${what} (last: ${JSON.stringify(await ui())})`);
   };
 
   await send('Runtime.enable');
   await send('Page.enable');
-  await send('Page.navigate', { url: `${base}/remote.html?demo` });
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('securitypolicyviolation',
+    e => console.error('CSP blocked', e.violatedDirective, e.blockedURI))` });
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo` : `${base}/remote.html?demo` });
   await waitFor('demo connected', s => s.status === 'Demo · Connected', 5000);
   assert.equal(await evaluate(`getComputedStyle(document.getElementById('stop')).backgroundColor`), 'rgb(220, 38, 38)',
     'remote.css did not load: STOP should be red');
@@ -91,11 +120,19 @@ try {
   await waitFor('stopped by the Space key', s => !s.running, 3000);
 
   assert.deepEqual(errors, [], 'page threw JavaScript errors');
-  console.log('e2e demo: ok');
+  assert.deepEqual(notFound, [], 'page asked for files that are not there (absolute URLs?)');
+  if (bundle) {   // prove the CSP was really enforced: an inline script must be refused
+    assert.equal(await evaluate(`(() => { const s = document.createElement('script'); s.textContent = 'window.inlineRan = true';
+      document.head.append(s); return window.inlineRan === true; })()`), false, 'inline script ran: CSP not applied');
+    await sleep(200);
+    assert.ok(errors.some(e => e.startsWith('CSP blocked script-src')), `no CSP violation reported: ${errors}`);
+  }
+  console.log(bundle ? 'e2e demo (web bundle under /l400/ with the CSP): ok' : 'e2e demo: ok');
 } finally {
   ws?.close();
   browser.kill();
   server.close();
   await sleep(300);
   try { rmSync(profile, { recursive: true, force: true }); } catch { /* browser may still hold files */ }
+  if (site.dir) rmSync(site.dir, { recursive: true, force: true });
 }
