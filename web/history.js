@@ -184,7 +184,9 @@ export class WalkRecorder {
     if (s <= 0 && m <= 0) return null;
     // No elapsed time from the treadmill but some distance: fall back to the wall clock.
     const durationS = s > 0 ? s : (t - w.startedAt) / 1000;
-    return makeRecord({ id: w.id, startedAt: w.startedAt, endedAt: t, durationS, distanceM: m, unit: this.unit });
+    // Joined a belt that was already running: it started at least durationS ago.
+    const startedAt = Math.min(w.startedAt, t - durationS * 1000);
+    return makeRecord({ id: w.id, startedAt, endedAt: t, durationS, distanceM: m, unit: this.unit });
   }
 
   checkpoint() {

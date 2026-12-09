@@ -240,6 +240,18 @@ test('checkpoint saves without closing; finish closes', () => {
   assert.equal(r.durationS, 60);
 });
 
+test('joining a belt that is already running dates the walk from its belt time', () => {
+  const { rec, saved, advance } = recorder();
+  rec.observe({ connected: true, running: true, distanceM: 0, elapsedS: 0 });   // connected mid-walk, no data yet
+  advance(1e3);
+  rec.observe({ connected: true, running: true, distanceM: 300, elapsedS: 500 });
+  advance(10e3);
+  rec.observe({ connected: true, running: false, distanceM: 306, elapsedS: 510 });
+  assert.equal(saved[0].durationS, 510);
+  assert.equal(saved[0].startedAt, new Date(T0 + 11e3 - 510e3).toISOString());
+  assert.equal(saved[0].endedAt, new Date(T0 + 11e3).toISOString());
+});
+
 test('distance without elapsed time falls back to the wall clock', () => {
   const { rec, saved, advance } = recorder();
   rec.observe({ ...IDLE, running: true });
