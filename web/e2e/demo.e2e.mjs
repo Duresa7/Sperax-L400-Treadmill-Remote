@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
 
 function findBrowser() {
   const c = [process.env.CHROME, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
@@ -72,6 +72,8 @@ try {
   await send('Page.enable');
   await send('Page.navigate', { url: `${base}/remote.html?demo` });
   await waitFor('demo connected', s => s.status === 'Demo · Connected', 5000);
+  assert.equal(await evaluate(`getComputedStyle(document.getElementById('stop')).backgroundColor`), 'rgb(220, 38, 38)',
+    'remote.css did not load: STOP should be red');
 
   for (let i = 0; i < 8; i++) await tap('#plus');            // preset 1.4 mph before starting
   await waitFor('preset shows 1.4', s => s.target === '1.4', 2000);
