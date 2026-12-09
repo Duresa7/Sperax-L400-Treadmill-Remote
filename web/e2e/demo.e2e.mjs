@@ -1,6 +1,7 @@
 // End-to-end smoke test: serve web/, open remote.html?demo in headless Chrome/Edge,
 // and drive the simulated treadmill through start, speed, link loss and auto-STOP,
-// then check a simulated km/h treadmill (remote.html?demo=kmh) gets the unusual-range warning.
+// then check a simulated km/h treadmill (remote.html?demo=kmh) gets the unusual-range warning,
+// then check the walk history (list, CSV, delete) and that the page works without storage.
 // Fails on any JavaScript error. Run: npm run e2e   (set CHROME=path if not auto-detected)
 //
 // --bundle (npm run e2e:bundle): build L400-Remote-web.zip with tools/package_web.py, unzip it, and serve
@@ -82,7 +83,7 @@ try {
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
   });
   const send = (method, params = {}) => new Promise(r => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
-  const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result.result.value;
+  const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.result.value;
   const ui = async () => JSON.parse(await evaluate(`JSON.stringify({
     status: document.getElementById('status').textContent,
     speed: Number(document.getElementById('speed').textContent) || 0,
@@ -94,10 +95,19 @@ try {
     rangeWarn: document.getElementById('rangeWarn').classList.contains('on') })`) ?? 'null');   // null while the page is still loading
   const tap = sel => evaluate(`(() => { const b = document.querySelector('${sel}'); const o = { bubbles: true, pointerId: 1 };
     b.dispatchEvent(new PointerEvent('pointerdown', o)); b.dispatchEvent(new PointerEvent('pointerup', o)); b.click(); })()`);
-  const waitFor = async (what, pred, ms) => {
-    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const s = await ui(); if (s && pred(s)) return s; }
-    throw new Error(`timed out waiting for: ${what} (last: ${JSON.stringify(await ui())})`);
+  const waitFor = async (what, pred, ms, read = ui) => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) { const s = await read(); if (s && pred(s)) return s; }
+    throw new Error(`timed out waiting for: ${what} (last: ${JSON.stringify(await read())})`);
   };
+  const history = async () => JSON.parse(await evaluate(`JSON.stringify({
+    count: document.querySelectorAll('#historyList li').length,
+    first: document.querySelector('#historyList li')?.textContent ?? '',
+    note: document.getElementById('historyNote').textContent,
+    csvDisabled: document.getElementById('historyCsv').disabled,
+    saved: (() => { try { return localStorage.getItem('l400.history.v1'); } catch { return 'blocked'; } })() })`));
+  const rect = sel => evaluate(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect();
+    return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height }; })()`);
+  const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
   await send('Runtime.enable');
   await send('Page.enable');
@@ -125,6 +135,46 @@ try {
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))`);   // Space = STOP
   await waitFor('stopped by the Space key', s => !s.running, 3000);
 
+  // ---- History: the first walk (closed by the auto-STOP) is listed, but demo walks are never saved ----
+  let h = await waitFor('demo walk in the history', x => x.count >= 1, 3000, history);
+  assert.match(h.first, /\d+:\d\d · \d+\.\d\d mi · \d+\.\d mph$/);
+  assert.match(h.note, /Demo walks/);
+  assert.equal(h.saved, null, 'demo walks must not reach localStorage');
+
+  // Opening the panel must not move or cover STOP.
+  const stopBefore = await rect('#stop');
+  await evaluate(`document.getElementById('history').open = true`);
+  assert.deepEqual(await rect('#stop'), stopBefore, 'STOP moved when the history opened');
+  assert.ok(!overlaps(await rect('#stop'), await rect('#history')), 'history covers STOP');
+
+  // Download CSV: capture the blob instead of saving a file.
+  const csv = await evaluate(`new Promise(res => {
+    const orig = URL.createObjectURL;
+    URL.createObjectURL = b => { URL.createObjectURL = orig; b.text().then(res); return orig.call(URL, b); };
+    document.getElementById('historyCsv').click(); })`);
+  const rows = csv.trimEnd().split('\r\n');
+  assert.equal(rows[0], 'id,schemaVersion,startedAt,endedAt,durationS,distance,avgSpeed,unit,source,programId');
+  assert.equal(rows.length, h.count + 1);
+  assert.match(rows[1], /^[0-9a-f-]{36},1,\d{4}-\d\d-\d\dT[\d:.]+Z,\d{4}-\d\d-\d\dT[\d:.]+Z,\d+,[\d.]+,[\d.]+,mi,browser,$/);
+
+  await evaluate(`window.confirm = () => true; document.getElementById('historyClear').click()`);
+  h = await history();
+  assert.equal(h.count, 0);
+  assert.ok(h.csvDisabled);
+
+  // Phone width: with the panel open and the page scrolled to the bottom, STOP is still on screen.
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await evaluate(`window.scrollTo(0, document.documentElement.scrollHeight)`);
+  await sleep(200);
+  const phoneStop = await rect('#stop');
+  assert.ok(phoneStop.top >= 0 && phoneStop.bottom <= 844, `STOP off screen at phone width: ${JSON.stringify(phoneStop)}`);
+  await send('Emulation.clearDeviceMetricsOverride');
+
+  await tap('#disconnect');                                     // Exit demo: back to the real (empty) history
+  h = await history();
+  assert.match(h.note, /Kept in this browser only/);
+  assert.equal(h.count, 0);
+
   // A treadmill reporting 1.0-6.0: km/h, a visible warning, and + stops at 6.0.
   await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo=kmh` : `${base}/remote.html?demo=kmh` });
   const kmh = await waitFor('km/h demo connected', s => s.status === 'Demo · Connected', 5000);
@@ -138,6 +188,19 @@ try {
   assert.equal((await ui()).target, '6.0');
   await tap('#demoUnit');                                    // back to the L400 from the demo tools
   await waitFor('switched to the L400', s => s.status === 'Demo · Connected' && s.unit === 'mph' && !s.rangeWarn && s.target === '0.6', 5000);
+
+  // ---- Storage blocked (private mode, site data off): the page still works and says so ----
+  await send('Page.addScriptToEvaluateOnNewDocument', { source:
+    `Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });` });
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo` : `${base}/remote.html?demo` });
+  await waitFor('demo connected without storage', s => s.status === 'Demo · Connected', 5000);
+  await tap('#start');
+  await waitFor('running without storage', s => s.running && s.speed > 0, 12000);
+  await sleep(1500);
+  await tap('#stop');
+  await waitFor('walk listed without storage', x => x.count === 1 && x.saved === 'blocked', 5000, history);
+  await tap('#disconnect');
+  assert.match((await history()).note, /won't let the page save/);
 
   assert.deepEqual(errors, [], 'page threw JavaScript errors');
   assert.deepEqual(notFound, [], 'page asked for files that are not there (absolute URLs?)');
