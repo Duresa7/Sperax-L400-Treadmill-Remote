@@ -1,7 +1,8 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage } from '../history.js';
+import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage, WalkRecorder } from '../history.js';
+import { Remote, SimTreadmill, cmd } from '../ftms.js';
 
 const T0 = Date.UTC(2026, 11, 9, 7, 30, 0);   // 2026-12-09T07:30:00Z
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -149,4 +150,128 @@ test('defaultStorage returns null when the browser refuses access', () => {
   Object.defineProperty(globalThis, 'localStorage', { get() { throw new Error('SecurityError'); }, configurable: true });
   try { assert.equal(defaultStorage(), null); }
   finally { if (desc) Object.defineProperty(globalThis, 'localStorage', desc); else delete globalThis.localStorage; }
+});
+
+function recorder(start = T0) {
+  let t = start;
+  const saved = [];
+  const rec = new WalkRecorder({ onSave: r => saved.push(r), now: () => t });
+  return { rec, saved, advance: ms => { t += ms; } };
+}
+const IDLE = { connected: true, running: false, distanceM: 0, elapsedS: 0 };
+
+test('a walk is recorded from confirmed START to STOP', () => {
+  const { rec, saved, advance } = recorder();
+  rec.observe(IDLE);
+  assert.equal(rec.open, false);
+  rec.observe({ ...IDLE, running: true });
+  assert.equal(rec.open, true);
+  advance(600e3);
+  rec.observe({ connected: true, running: true, distanceM: 400, elapsedS: 596 });
+  advance(5e3);
+  rec.observe({ connected: true, running: false, distanceM: 402, elapsedS: 600 });   // STOP confirmed
+  assert.equal(rec.open, false);
+  assert.equal(saved.length, 1);
+  assert.deepEqual({ ...saved[0], id: 'x' }, makeRecord({ id: 'x', startedAt: T0, endedAt: T0 + 605e3, durationS: 600, distanceM: 402 }));
+  rec.observe({ connected: true, running: false, distanceM: 402, elapsedS: 600 });
+  assert.equal(saved.length, 1);   // nothing more while idle
+});
+
+test('a START that never moved the belt is not saved', () => {
+  const { rec, saved, advance } = recorder();
+  rec.observe({ ...IDLE, running: true });
+  advance(2e3);
+  rec.observe(IDLE);
+  assert.equal(rec.open, false);
+  assert.deepEqual(saved, []);
+});
+
+test('link lost: the walk is saved at once, then updated (same id) after the auto-STOP', () => {
+  const { rec, saved, advance } = recorder();
+  rec.observe({ ...IDLE, running: true });
+  advance(60e3);
+  rec.observe({ connected: true, running: true, distanceM: 50, elapsedS: 60 });
+  rec.observe({ connected: false, running: true, lost: true, distanceM: 50, elapsedS: 60 });
+  rec.observe({ connected: false, running: true, lost: true, distanceM: 50, elapsedS: 60 });
+  assert.equal(saved.length, 1);   // once per loss, not every tick
+  assert.equal(rec.open, true);
+  advance(5e3);
+  rec.observe({ connected: true, running: true, distanceM: 55, elapsedS: 65 });    // reconnected, STOP sent
+  rec.observe({ connected: true, running: false, distanceM: 56, elapsedS: 66 });
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1].id, saved[0].id);
+  assert.equal(saved[1].durationS, 66);
+  assert.equal(rec.open, false);
+});
+
+test('a paused walk stays one record, adding up counters that restart', () => {
+  const { rec, saved, advance } = recorder();
+  rec.observe({ ...IDLE, running: true });
+  advance(300e3);
+  rec.observe({ connected: true, running: true, distanceM: 200, elapsedS: 300 });
+  rec.observe({ connected: true, running: false, paused: true, distanceM: 200, elapsedS: 300 });
+  advance(120e3);
+  rec.observe({ connected: true, running: false, paused: true, distanceM: 0, elapsedS: 0 });   // START resets the counters
+  rec.observe({ connected: true, running: true, distanceM: 0, elapsedS: 0 });
+  advance(100e3);
+  rec.observe({ connected: true, running: true, distanceM: 70, elapsedS: 100 });
+  rec.observe({ connected: true, running: false, distanceM: 70, elapsedS: 100 });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].durationS, 400);
+  assert.equal(saved[0].distance, round3(270 / 1609.344));
+  assert.equal(saved[0].endedAt, new Date(T0 + 520e3).toISOString());
+});
+const round3 = x => Math.round(x * 1000) / 1000;
+
+test('checkpoint saves without closing; finish closes', () => {
+  const { rec, saved, advance } = recorder();
+  assert.equal(rec.finish(), null);
+  rec.observe({ ...IDLE, running: true });
+  advance(30e3);
+  rec.observe({ connected: true, running: true, distanceM: 20, elapsedS: 30 });
+  rec.checkpoint();
+  assert.equal(rec.open, true);
+  advance(30e3);
+  rec.observe({ connected: true, running: true, distanceM: 40, elapsedS: 60 });
+  const r = rec.finish();
+  assert.equal(rec.open, false);
+  assert.deepEqual(saved.map(x => x.id), [r.id, r.id]);
+  assert.equal(r.durationS, 60);
+});
+
+test('distance without elapsed time falls back to the wall clock', () => {
+  const { rec, saved, advance } = recorder();
+  rec.observe({ ...IDLE, running: true });
+  advance(90e3);
+  rec.observe({ connected: true, running: true, distanceM: 60, elapsedS: 0 });
+  rec.observe({ connected: true, running: false, distanceM: 60, elapsedS: 0 });
+  assert.equal(saved[0].durationS, 90);
+});
+
+test('the recorder works against the simulated treadmill', async () => {
+  let t = T0;
+  const timers = [];
+  const sim = new SimTreadmill({
+    onCp: b => r.onCp(b), onStatus: b => r.onStatus(b), onData: b => r.onData(b), now: () => t,
+    timers: { setTimeout: (f, ms) => timers.push({ at: t + ms, f }), clearTimeout() {}, setInterval() {}, clearInterval() {} },
+  });
+  const r = new Remote({ write: async b => { sim.write(b); return true; }, now: () => t });
+  const saved = [];
+  const rec = new WalkRecorder({ onSave: x => saved.push(x), now: () => t });
+  const run = ms => {
+    for (const end = t + ms; t < end;) {
+      t += 100; sim.step();
+      for (const x of timers.splice(0).sort((a, b) => a.at - b.at)) { if (x.at <= t) x.f(); else timers.push(x); }
+      rec.observe(r);
+    }
+  };
+  await r.write(cmd.requestControl());
+  await r.onConnected(true);
+  await r.start();
+  run(64e3);                       // 3.5 s countdown, then about a minute at 0.6 mph
+  await r.stop();
+  run(3e3);
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0].durationS >= 59 && saved[0].durationS <= 61, `durationS ${saved[0].durationS}`);
+  assert.ok(saved[0].avgSpeed > 0.5 && saved[0].avgSpeed < 0.7, `avgSpeed ${saved[0].avgSpeed}`);
 });
