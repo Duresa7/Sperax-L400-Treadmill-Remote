@@ -30,6 +30,9 @@ export const clampRaw = (raw, range = DEFAULT_RANGE) => Math.min(range.max, Math
 export const fmtMph = raw => `${Math.floor(raw / 100)}.${Math.floor((raw % 100) / 10)}`;
 export const fmtTime = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 export const fmtMiles = m => { const h = Math.floor(m * 100 / 1609); return `${Math.floor(h / 100)}.${String(h % 100).padStart(2, '0')}`; };
+export const fmtKm = m => { const h = Math.floor(m / 10); return `${Math.floor(h / 100)}.${String(h % 100).padStart(2, '0')}`; };
+/** Distance in the unit the speeds are in: "1.00 mi" or "1.61 km". */
+export const fmtDistance = (m, unit) => (unit === 'km/h' ? `${fmtKm(m)} km` : `${fmtMiles(m)} mi`);
 export const hex = b => [...b].map(x => x.toString(16).padStart(2, '0')).join(' ');
 
 const u8 = b => (b instanceof DataView ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : Uint8Array.from(b));

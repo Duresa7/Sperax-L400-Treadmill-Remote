@@ -13,7 +13,10 @@
   <h1>L400 Remote</h1>
   <span id="status" role="status" aria-live="polite">Not connected</span>
   <span class="spacer"></span>
-  <span id="demoTools"><button class="hbtn" id="dropLink" type="button">Simulate link loss</button></span>
+  <span id="demoTools">
+    <button class="hbtn" id="dropLink" type="button">Simulate link loss</button>
+    <button class="hbtn" id="demoUnit" type="button">Simulate a km/h treadmill</button>
+  </span>
   <button class="hbtn primary" id="connect" type="button">Connect treadmill</button>
   <button class="hbtn" id="demo" type="button">Try demo</button>
   <button class="hbtn" id="disconnect" type="button" hidden>Disconnect</button>
@@ -25,9 +28,17 @@
   <b>Start L400 Remote</b> launcher so it runs from <code>localhost</code>. You can still press <b>Try demo</b>.
 </div>
 
+<div id="rangeWarn" role="alert">
+  <strong>⚠ This treadmill's speed range looks unusual (<span class="rangeText"></span>).</strong>
+  Speeds are shown in <b>km/h</b>, as the Bluetooth fitness standard says, but your treadmill may use mph.
+  Check them against the treadmill's own display before you rely on them, and please
+  <a href="https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml" target="_blank" rel="noopener">report your treadmill</a>
+  so we can support it properly.
+</div>
+
 <main>
   <section class="card" aria-label="Readout">
-    <div class="cap">Speed (mph)</div>
+    <div class="cap">Speed (<span class="unit">mph</span>)</div>
     <div id="speed">--</div>
     <div class="target">
       <button class="big step" id="minus" type="button" aria-label="Slower">−</button>
@@ -53,7 +64,7 @@
 
 <p class="note">
   Keys: <kbd>Space</kbd> or <kbd>Esc</kbd> = STOP · <kbd>↑</kbd> <kbd>↓</kbd> = speed. Hold + / − to change faster.
-  Speeds are mph (0.6–3.8). The treadmill's power switch is always the emergency stop: keep it within reach.
+  Speeds are <span class="unit">mph</span> (<span class="rangeText">0.6–3.8</span>). The treadmill's power switch is always the emergency stop: keep it within reach.
 </p>
 
 <script type="module" src="remote.js"></script>

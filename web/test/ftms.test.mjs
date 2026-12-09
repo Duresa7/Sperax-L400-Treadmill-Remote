@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtTime, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
+import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -67,6 +67,9 @@ test('formatting', () => {
   assert.equal(fmtMph(65), '0.6');
   assert.equal(fmtTime(125), '2:05');
   assert.equal(fmtMiles(1609), '1.00');
+  assert.equal(fmtKm(1609), '1.60');
+  assert.equal(fmtDistance(1609, 'mph'), '1.00 mi');
+  assert.equal(fmtDistance(2500, 'km/h'), '2.50 km');
 });
 
 test('START only counts as running once the treadmill confirms it', async () => {
