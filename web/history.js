@@ -50,7 +50,7 @@ export function makeRecord({ startedAt, endedAt, durationS, distanceM, unit = 'm
 export function isRecord(r) {
   return !!r && typeof r === 'object' && typeof r.id === 'string' && r.schemaVersion === SCHEMA_VERSION &&
     typeof r.startedAt === 'string' && typeof r.endedAt === 'string' &&
-    Number.isFinite(r.durationS) && Number.isFinite(r.distance) && Number.isFinite(r.avgSpeed) && r.unit in M_PER;
+    Number.isFinite(r.durationS) && Number.isFinite(r.distance) && Number.isFinite(r.avgSpeed) && Object.hasOwn(M_PER, r.unit);
 }
 
 export const CSV_COLUMNS = ['id', 'schemaVersion', 'startedAt', 'endedAt', 'durationS', 'distance', 'avgSpeed', 'unit', 'source', 'programId'];
