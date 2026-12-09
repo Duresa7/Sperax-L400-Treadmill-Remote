@@ -1,11 +1,11 @@
 // Browser remote: Web Bluetooth + UI. Protocol and safety logic live in ftms.js.
-import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, fmtMph, fmtTime, fmtMiles, hex } from './ftms.js';
+import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, parseSpeedRange, fmtMph, fmtTime, fmtDistance, hex } from './ftms.js';
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log('[L400]', ...a);
 
-let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null;
+let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null, demoProfile = 'l400';
 const hooked = new WeakSet();
 
 // Serialize Control Point writes: Web Bluetooth rejects overlapping GATT operations.
@@ -43,6 +43,14 @@ async function openGatt() {
   }
   let idle = true;
   try { const v = await (await svc.getCharacteristic(UUID.trainingStatus)).readValue(); if (v.byteLength >= 2) idle = v.getUint8(1) === 0x01; } catch { /* not critical */ }
+  // Supported Speed Range: read only. If it fails, the remote keeps the L400's 0.6-3.8 mph.
+  let range = null;
+  try {
+    const v = await (await svc.getCharacteristic(UUID.speedRange)).readValue();
+    range = parseSpeedRange(v);
+    if (!range) log('speed range unreadable:', hex(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)));
+  } catch (e) { log('speed range not available', e.message); }
+  remote.setSpeedRange(range);
   cp = c;
   await bleWrite(cmd.requestControl(), 'REQUEST CONTROL');   // required by the L400 before START
   await sleep(100);
@@ -89,21 +97,30 @@ async function disconnect() {
 }
 
 // ---------------- Demo (simulated treadmill) ----------------
+function demoConnect() {
+  remote.setSpeedRange(parseSpeedRange(sim.readSpeedRange()));
+  return remote.onConnected(sim.trainingIdle());
+}
 function startDemo() {
   if (mode === 'ble') return;
   stopDemo();
   mode = 'demo';
-  const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b) });
+  const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b), profile: SIM_PROFILES[demoProfile] });
   newRemote(async b => { if (!remote.connected) return false; s.write(b); return true; });
   s.write(cmd.requestControl());
-  setTimeout(() => remote.onConnected(sim.trainingIdle()), 300);
+  setTimeout(() => { if (sim === s) demoConnect(); }, 300);
   showButtons();
+}
+function switchDemoTreadmill() {
+  if (mode !== 'demo') return;
+  demoProfile = demoProfile === 'kmh' ? 'l400' : 'kmh';
+  startDemo();
 }
 function stopDemo() { if (sim) { sim.close(); sim = null; } if (mode === 'demo') mode = null; }
 function dropLink() {
   if (mode !== 'demo' || !remote?.connected) return;
   remote.onDisconnected();
-  setTimeout(() => { if (mode === 'demo') remote.onConnected(sim.trainingIdle()); }, 3000);
+  setTimeout(() => { if (mode === 'demo') demoConnect(); }, 3000);
 }
 
 // ---------------- Screen ----------------
@@ -122,6 +139,7 @@ function showButtons() {
   $('disconnect').hidden = !mode;
   $('disconnect').textContent = mode === 'demo' ? 'Exit demo' : 'Disconnect';
   $('demoTools').classList.toggle('on', mode === 'demo');
+  $('demoUnit').textContent = demoProfile === 'kmh' ? 'Simulate the L400 (mph)' : 'Simulate a km/h treadmill';
 }
 
 function render() {
@@ -129,10 +147,14 @@ function render() {
   const r = remote;
   const txt = mode === 'demo' ? `Demo · ${r.statusText()}` : r.statusText();
   if (mode) setStatus(txt, !r.connected ? (r.lost ? 'bad' : '') : txt.includes('refused') ? '' : 'ok');
+  const range = r.speedRange;
   $('speed').textContent = r.connected ? fmtMph(r.speedRaw) : '--';
   $('target').textContent = fmtMph(r.target);
   $('time').textContent = fmtTime(r.elapsedS);
-  $('dist').textContent = `${fmtMiles(r.distanceM)} mi`;
+  $('dist').textContent = fmtDistance(r.distanceM, range.unit);
+  for (const el of document.querySelectorAll('.unit')) el.textContent = range.unit;
+  for (const el of document.querySelectorAll('.rangeText')) el.textContent = `${fmtMph(range.min)}–${fmtMph(range.max)}`;
+  $('rangeWarn').classList.toggle('on', !!mode && range.unusual);
   $('start').disabled = !r.connected || r.running;
   $('start').textContent = r.running ? 'RUNNING' : 'START';
   $('lost').classList.toggle('on', r.lost && !r.connected);
@@ -175,7 +197,12 @@ $('connect').onclick = connectBle;
 $('demo').onclick = startDemo;
 $('disconnect').onclick = disconnect;
 $('dropLink').onclick = dropLink;
+$('demoUnit').onclick = switchDemoTreadmill;
 
 if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
 showButtons();
-if (new URLSearchParams(location.search).has('demo')) startDemo();   // remote.html?demo
+const demoParam = new URLSearchParams(location.search).get('demo');
+if (demoParam !== null) {                                       // remote.html?demo, or ?demo=kmh
+  if (demoParam in SIM_PROFILES) demoProfile = demoParam;
+  startDemo();
+}
