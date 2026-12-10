@@ -12,6 +12,7 @@
 // Unplug the camera module: it shares GPIO26/27.
 //
 // Serial (115200) also accepts: g=start  s=stop  +  -  (handy before wiring buttons)
+// and the line "id", which prints the identity line "L400-REMOTE <version> freenove-wrover".
 //
 // Safety: if the link drops while the belt runs, the LCD shows LINK LOST, the remote
 // reconnects and immediately sends STOP. Speed is clamped to the range the treadmill reports
@@ -312,9 +313,18 @@ static void adjustSpeed(int dir) {
   else if (running) applyTargetOnRun = true;
 }
 
-// ---------------- Serial commands ----------------
+// ---------------- Serial commands and identity ----------------
 // Everything waiting on the serial port is read every loop, also while searching.
 // One-letter commands: g=start  s=stop  +  -   (acted on only while connected)
+// The line "id" prints the identity line, which is also printed at boot:
+//   L400-REMOTE <version> <board>      e.g. "L400-REMOTE 0.2.0 freenove-wrover"
+// Tools that look for this firmware on a serial port match "L400-REMOTE " at the start of a line.
+#ifndef L400_VERSION
+#define L400_VERSION "dev"  // firmware/version.py sets the real one
+#endif
+static const char *BOARD_ID = "freenove-wrover";
+static void printIdentity() { Serial.printf("L400-REMOTE %s %s\n", L400_VERSION, BOARD_ID); }
+
 struct SerialCmds {
   bool stop = false, start = false;
   int steps = 0;
@@ -326,6 +336,15 @@ static void textByte(uint8_t c, SerialCmds &cmd) {
     case '+': cmd.steps++; break;
     case '-': cmd.steps--; break;
     default: break;
+  }
+  static char line[8];  // a longer line is cut short, so it can't match "id"
+  static size_t len = 0;
+  if (c == '\r' || c == '\n') {
+    line[len] = '\0';
+    if (strcmp(line, "id") == 0) printIdentity();
+    len = 0;
+  } else if (len < sizeof line - 1) {
+    line[len++] = (char)c;
   }
 }
 static SerialCmds pollSerial() {
@@ -398,7 +417,8 @@ static void render(uint32_t now) {
 // ---------------- Setup / loop ----------------
 void setup() {
   Serial.begin(115200);
-  Serial.println("\nL400 BLE remote");
+  Serial.println();  // end whatever the boot ROM printed
+  printIdentity();
   for (int p : {PIN_BTN_STARTSTOP, PIN_BTN_STOP, PIN_BTN_PLUS, PIN_BTN_MINUS}) pinMode(p, INPUT_PULLUP);
   pinMode(PIN_LED, OUTPUT);
 #if USE_LCD
