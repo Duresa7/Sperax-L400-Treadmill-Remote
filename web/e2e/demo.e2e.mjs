@@ -119,6 +119,13 @@ try {
     saved: (() => { try { return localStorage.getItem('l400.history.v1'); } catch { return 'blocked'; } })() })`));
   const rect = sel => evaluate(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect();
     return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height }; })()`);
+  const presets = async () => JSON.parse(await evaluate(`JSON.stringify({
+    labels: [...document.querySelectorAll('.preset[data-preset]')].map(b => b.textContent),
+    pressed: [...document.querySelectorAll('.preset[data-preset]')].map(b => b.getAttribute('aria-pressed') === 'true'),
+    note: document.getElementById('presetNote').textContent,
+    saved: (() => { try { return JSON.parse(localStorage.getItem('l400.settings.v1'))?.presets ?? null; } catch { return 'blocked'; } })() })`));
+  const savePresets = values => evaluate(`(() => { ${JSON.stringify(values)}.forEach((v, i) => { document.getElementById('preset' + i).value = v; });
+    document.getElementById('presetForm').requestSubmit(); })()`);
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   // STOP is where it was (`ref`), fully on screen, and on top: nothing covers its centre or its corners.
   const stopClear = async (label, ref) => {
@@ -161,6 +168,30 @@ try {
   await waitFor('running again', s => s.running && s.speed > 0, 12000);
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))`);   // Space = STOP
   await waitFor('stopped by the Space key', s => !s.running, 3000);
+
+  // ---- Presets: 1.5 / 2.5 / 3.0 mph by default; a tap sets the target; edited presets are saved and clamped ----
+  let p = await presets();
+  assert.deepEqual(p.labels, ['1.5', '2.5', '3.0']);
+  assert.equal(p.saved, null, 'nothing saved until the presets are edited');
+  await tap('.preset[data-preset="1"]');
+  await waitFor('target from the 2.5 preset', s => s.target === '2.5', 2000);
+  assert.deepEqual((await presets()).pressed, [false, true, false]);
+  await tap('#presetEdit');
+  assert.equal(await evaluate(`document.getElementById('settings').open && document.activeElement.id`), 'preset0', 'Edit opens Settings at the presets');
+  await stopClear('settings open and scrolled into view');
+  await savePresets(['1.2', '2', '5']);
+  // 5.0 is above the L400 range: the button shows the 3.8 it will set.
+  p = await waitFor('edited presets on the buttons', x => x.labels.join() === '1.2,2.0,3.8', 2000, presets);
+  assert.deepEqual(p.saved, { unit: 'mph', values: [1.2, 2, 5] });
+  assert.match(p.note, /Saved/);
+  await tap('.preset[data-preset="2"]');
+  await waitFor('target clamped to 3.8', s => s.target === '3.8', 2000);
+  await savePresets(['1.2', '', '3']);
+  assert.match((await presets()).note, /Enter three speeds/);
+  assert.deepEqual((await presets()).saved.values, [1.2, 2, 5], 'a bad entry saves nothing');
+  await evaluate(`document.getElementById('settings').open = false; window.scrollTo(0, 0)`);
+  await sleep(200);
+  await stopClear('presets edited, back at the top', stopHome);
 
   // ---- History: the first walk (closed by the auto-STOP) is listed, but demo walks are never saved ----
   let h = await waitFor('demo walk in the history', x => x.count >= 1, 3000, history);
@@ -222,6 +253,13 @@ try {
   assert.equal(kmh.target, '1.0', 'target starts at the reported minimum');
   assert.match(kmh.dist, / km$/);
   assert.equal(kmh.rangeWarn, true, 'unusual range warning is shown');
+  // The presets saved on the L400 page carry over, converted to km/h and clamped to 1.0-6.0.
+  await waitFor('saved presets in km/h', x => x.labels.join() === '1.9,3.2,6.0', 2000, presets);
+  await evaluate(`document.getElementById('presetReset').click()`);
+  p = await waitFor('default presets in km/h', x => x.labels.join() === '2.4,4.0,4.8', 2000, presets);
+  assert.equal(p.saved, null, 'Use defaults removes the saved presets');
+  await tap('.preset[data-preset="0"]');
+  await waitFor('km/h preset target', s => s.target === '2.4', 2000);
   for (let i = 0; i < 60; i++) await tap('#plus');
   await waitFor('target clamped to 6.0', s => s.target === '6.0', 2000);
   await tap('#plus');
@@ -234,6 +272,10 @@ try {
     `Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });` });
   await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo` : `${base}/remote.html?demo` });
   await waitFor('demo connected without storage', s => s.status === 'Demo · Connected', 5000);
+  await savePresets(['1', '2', '3']);
+  p = await waitFor('presets saved in memory', x => x.labels.join() === '1.0,2.0,3.0', 2000, presets);
+  assert.equal(p.saved, 'blocked');
+  assert.match(p.note, /this visit only/);
   await tap('#start');
   await waitFor('running without storage', s => s.running && s.speed > 0, 12000);
   await sleep(1500);
