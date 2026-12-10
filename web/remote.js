@@ -220,11 +220,13 @@ function savePresets(e) {
   presets = { unit: displayUnit(), values };
   const kept = settings.set('presets', presets);
   fillPresetForm(kept ? 'Saved.' : "Saved for this visit only: this browser won't let the page store settings.");
+  renderPresets();
 }
 function resetPresets() {
   settings.set('presets', undefined);
   presets = readPresets(undefined);
   fillPresetForm('Back to 1.5 / 2.5 / 3.0 mph.');
+  renderPresets();
 }
 function editPresets() {
   $('settings').open = true;
