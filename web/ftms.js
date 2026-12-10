@@ -140,6 +140,7 @@ export class Remote {
     this.baseS = 0;                // belt seconds and metres from before the treadmill restarted
     this.baseM = 0;                //   its counters (a pause done with STOP)
     this.spansPause = false;       // this walk has been paused: counters that restart are added up
+    this.resuming = false;         // RESUME sent: paused until the belt is confirmed back
     this.sent08 = [];              // STOP / PAUSE sent and not yet answered, oldest first: { param, at }
   }
 
@@ -194,9 +195,11 @@ export class Remote {
       else if (r.result !== 1) this.refused = { op: r.op, code: r.result, at: this.now() };
       return;
     }
-    if (r.op === OP.START) {                                              // START confirmed (or refused)
+    // START confirmed (or refused). A paused walk stays paused until the belt is confirmed back
+    // (status 04, or moving at walking speed): a late "stopped" status from the pause mustn't end it.
+    if (r.op === OP.START) {
       this.running = r.result === 1;
-      if (this.running) this.paused = false;
+      if (!this.running) this.resuming = false;
     }
     if (r.result !== 1 && r.op !== OP.REQUEST_CONTROL) {
       this.refused = { op: r.op, code: r.result, at: this.now() };
@@ -210,7 +213,7 @@ export class Remote {
     else if (d[0] === 0x02 && d[1] === 0x02 && this.running && !this.paused) {
       this.paused = this.spansPause = true;                               // paused on the treadmill itself: keep the walk
     }
-    if (d[0] === 0x04) { this.running = true; this.paused = false; }
+    if (d[0] === 0x04) { this.running = true; this.paused = this.resuming = false; }
     if (d[0] === 0x01 || d[0] === 0x02 || d[0] === 0x03) this.running = false;
     if (d[0] === 0x05 && d.length >= 3) this.devTarget = d[1] | (d[2] << 8);
   }
@@ -224,6 +227,7 @@ export class Remote {
     if (p.speedRaw !== undefined) this.speedRaw = p.speedRaw;
     if (p.distanceM !== undefined) this.distanceM = p.distanceM;
     if (p.elapsedS !== undefined) this.elapsedS = p.elapsedS;
+    if (this.resuming && this.running && this.speedRaw >= this.speedRange.min) this.paused = this.resuming = false;   // back at walking speed
     // PAUSE worked if the belt slows below what it was doing (or heading for) by more than a step.
     if (this.pausing && p.speedRaw !== undefined && p.speedRaw < Math.min(this.pausing.speed, this.pausing.target) - this.speedRange.step) {
       this.confirmPause();
@@ -240,6 +244,7 @@ export class Remote {
         this.speedRaw = 0; this.elapsedS = 0; this.distanceM = 0;
         this.baseS = 0; this.baseM = 0; this.spansPause = false;
       }
+      this.resuming = resume;
       this.applyOnRun = this.target !== this.speedRange.min;   // back to the walking speed once the belt moves
     }
     return ok;
@@ -248,7 +253,7 @@ export class Remote {
   /** STOP always ends the walk, paused or not. */
   async stop() {
     this.dirty = this.applyOnRun = false;
-    this.paused = false;
+    this.paused = this.resuming = false;
     this.pausing = null;
     if (!this.connected) return false;
     return this.send08(STOP_PARAM.STOP, 'STOP');

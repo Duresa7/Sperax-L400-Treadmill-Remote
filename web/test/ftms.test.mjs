@@ -434,6 +434,44 @@ test('RESUME continues the walk, adding up counters the treadmill restarts', asy
   assert.equal(sent.at(-1), 'SPEED 2.5', 'back to the walking speed once the belt moves');
 });
 
+test('a late "stopped" status after RESUME does not end the paused walk', async () => {
+  const { r } = await walking();
+  r.pausePath = 'stop';
+  await r.pause();
+  r.onCp(bytes('80 08 01')); r.onStatus(bytes('02 01'));
+  await r.start();
+  r.onCp(bytes('80 07 01'));               // START confirmed...
+  assert.equal(r.running, true);
+  assert.equal(r.paused, true, '...but paused until the belt is confirmed back');
+  r.onStatus(bytes('01'));                 // the idle status from the pause's STOP, arriving late
+  assert.equal(r.running, false);
+  assert.equal(r.paused, true, 'the walk is still open');
+  r.onStatus(bytes('04'));
+  assert.deepEqual([r.running, r.paused], [true, false]);
+});
+
+test('without a "started" status, the belt back at walking speed ends the pause', async () => {
+  const { r } = await walking();
+  await r.pause();
+  r.onStatus(bytes('02 02'));
+  r.onData(bytes('86 04 1e 00'));          // still slowing down from the pause: stays paused
+  assert.equal(r.paused, true);
+  await r.start();
+  r.onCp(bytes('80 07 01'));
+  r.onData(bytes('86 04 0a 00'));          // the last of the slow-down, or the countdown: still paused
+  assert.equal(r.paused, true);
+  r.onData(bytes('86 04 3c 00'));          // 0.6 mph: walking again
+  assert.equal(r.paused, false);
+});
+
+test('the slow-down after a fallback STOP does not end the pause', async () => {
+  const { r } = await walking();
+  r.pausePath = 'stop';
+  await r.pause();
+  r.onData(bytes('86 04 c8 00'));          // 2.0 mph, ramping down, still "running" until the status
+  assert.equal(r.paused, true);
+});
+
 test('a treadmill that keeps its counters through a pause is not double-counted', async () => {
   const { r } = await walking();
   await r.pause();
