@@ -58,9 +58,10 @@
         <button class="preset" type="button" data-preset="2" aria-pressed="false">3.0</button>
         <button class="preset edit" id="presetEdit" type="button">Edit</button>
       </div>
-      <div class="stats">
+      <div class="stats" id="stats">
         <div><div class="cap">Time</div><div class="stat" id="time">0:00</div></div>
-        <div><div class="cap">Distance</div><div class="stat" id="dist">0.00 mi</div></div>
+        <div class="dist"><div class="cap">Distance</div><div class="stat" id="dist">0.00 mi</div></div>
+        <div class="kcal" id="kcalCell" hidden><div class="cap">Calories</div><div class="stat"><span id="kcal">0</span> <span class="sunit">kcal</span></div><div class="est">estimate</div></div>
       </div>
       <div id="timerBanner" class="banner" role="group" aria-label="Walk timer">
         <p><strong id="timerBannerTitle" role="alert"></strong> <span id="timerBannerLeft"></span></p>
@@ -128,6 +129,21 @@
             <p class="pnote" id="presetNote" aria-live="polite"></p>
           </fieldset>
         </form>
+        <fieldset>
+          <legend>Calories</legend>
+          <label class="check"><input type="checkbox" id="kcalOn"> Show calories (estimate)</label>
+          <form class="trow" id="weightForm" novalidate hidden>
+            <label for="weight">Your weight</label>
+            <input class="num" id="weight" type="number" inputmode="decimal" step="any">
+            <select class="num" id="weightUnit" aria-label="Weight unit">
+              <option value="lb">lb</option>
+              <option value="kg">kg</option>
+            </select>
+            <button class="hbtn" type="submit">Save weight</button>
+          </form>
+          <p class="pnote" id="kcalNote" aria-live="polite"></p>
+          <button class="hbtn" id="weightChange" type="button" hidden>Change weight</button>
+        </fieldset>
       </div>
     </details>
 
