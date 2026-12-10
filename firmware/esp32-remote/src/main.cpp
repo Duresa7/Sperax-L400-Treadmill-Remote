@@ -349,6 +349,7 @@ static void textByte(uint8_t c, SerialCmds &cmd) {
     line[len++] = (char)c;
   }
 }
+
 // ---------------- OpenTouchDeck probe ----------------
 // OpenTouchDeck's app looks for its decks by sending a link-v1 "hello" frame to serial ports
 // (schema/protocol/link-v1.md in github.com/Duresa7/OpenTouchDeck). A frame is 0xC0, body, 0xC0,
