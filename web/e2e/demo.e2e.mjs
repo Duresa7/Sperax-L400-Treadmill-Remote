@@ -154,6 +154,19 @@ try {
   const forgetUnitChoice = () => evaluate(`(() => { const s = JSON.parse(localStorage.getItem('l400.settings.v1') || '{}'); delete s.units;
     localStorage.setItem('l400.settings.v1', JSON.stringify(s)); })()`);
   const secs = t => { const [m, sec] = t.split(':').map(Number); return m * 60 + sec; };   // "12:34" -> 754
+  const kcalUi = async () => JSON.parse(await evaluate(`JSON.stringify({
+    shown: !document.getElementById('kcalCell').hidden,
+    kcal: Number(document.getElementById('kcal').textContent),
+    label: [...document.getElementById('kcalCell').children].map(c => c.textContent).join(' '),
+    on: document.getElementById('kcalOn').checked,
+    ask: !document.getElementById('weightForm').hidden,
+    change: !document.getElementById('weightChange').hidden,
+    note: document.getElementById('kcalNote').textContent,
+    noteBad: document.getElementById('kcalNote').classList.contains('bad'),
+    saved: (() => { try { const s = JSON.parse(localStorage.getItem('l400.settings.v1')); return { calories: s?.calories, weight: s?.weight }; }
+      catch { return 'blocked'; } })() })`));
+  const saveWeight = (value, unit) => evaluate(`(() => { document.getElementById('weight').value = '${value}';
+    document.getElementById('weightUnit').value = '${unit}'; document.getElementById('weightForm').requestSubmit(); })()`);
   // Phone size on or off. Headless Chrome marks the page hidden when the device metrics change, and then
   // throttles its timers to about once a second, which would slow the remote and the simulator to a crawl.
   // Bringing it to the front makes it visible again.
@@ -449,6 +462,65 @@ try {
   // (At 10x the belt time runs ahead of the clock, so this walk may be dated before the first one: look at both.)
   assert.ok(ph.durations.some(d => secs(d) > fallbackAt), `the fallback walk's record covers all of it (stopped at ${fallbackAt} s): ${ph.durations}`);
   await stopClear('after the pause tests', stopP);
+  await tap('#disconnect');
+
+  // ---- Calories: off by default; turning them on asks for a weight once; walks then carry an estimate ----
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo&fast` : `${base}/remote.html?demo&fast` });
+  await waitFor('calorie demo connected', s => s.status === 'Demo · Connected', 5000);
+  const stopK = await stopClear('calorie demo connected');
+  let k = await kcalUi();
+  assert.deepEqual([k.shown, k.on, k.ask, k.change], [false, false, false, false], 'calories are off by default');
+  assert.deepEqual(k.saved, {}, 'nothing saved until the user turns calories on');
+  const readoutH = (await rect('.readout')).height;
+  await evaluate(`document.getElementById('settings').open = true; document.getElementById('kcalOn').click()`);
+  k = await kcalUi();
+  assert.ok(k.on && k.ask && !k.shown, 'turning calories on asks for a weight first');
+  assert.equal(await evaluate(`document.activeElement.id`), 'weight');
+  await saveWeight('10', 'kg');
+  k = await kcalUi();
+  assert.ok(k.noteBad && /from 25 to 300 kg/.test(k.note) && !k.shown, `a silly weight is refused: ${k.note}`);
+  await saveWeight('154', 'lb');
+  k = await kcalUi();
+  assert.ok(!k.ask && k.change && k.shown, 'the weight is asked for once');
+  assert.deepEqual(k.saved, { calories: true, weight: { value: 154, unit: 'lb' } });
+  assert.match(k.note, /154 lb.*this device/);
+  assert.equal(k.label, 'Calories 0 kcal estimate', 'always labelled an estimate');
+  const readoutOn = await rect('.readout');
+  assert.equal(readoutOn.height, readoutH, `the readout keeps its height with calories on: ${readoutH} -> ${JSON.stringify(readoutOn)}`);
+  await evaluate(`document.getElementById('settings').open = false; window.scrollTo(0, 0)`);
+  await sleep(200);
+  await stopClear('calories shown', stopK);
+  await phoneSize(true);
+  await evaluate(`window.scrollTo(0, 0)`);
+  await sleep(200);
+  await stopClear('phone width, calories shown');
+  const cells = await evaluate(`[...document.querySelectorAll('#stats > div')].map(d => d.scrollWidth <= d.clientWidth + 1)`);
+  assert.deepEqual(cells, [true, true, true], 'time, distance and calories fit side by side at phone width');
+  await phoneSize(false);
+  await tap('#start');
+  await waitFor('running', s => s.running && s.speed > 0, 12000);
+  k = await waitFor('calories counting', x => x.kcal >= 2, 15000, kcalUi);
+  await stopClear('walking with calories', stopK);
+  await tap('#stop');
+  await waitFor('stopped', s => !s.running, 6000);
+  h = await waitFor('walk with calories in the history', x => x.count === 1, 3000, history);
+  assert.match(h.first, / · \d+ kcal \(estimate\)$/);
+  const kcalCsv = (await evaluate(`new Promise(res => {
+    const orig = URL.createObjectURL;
+    URL.createObjectURL = b => { URL.createObjectURL = orig; b.text().then(res); return orig.call(URL, b); };
+    document.getElementById('historyCsv').click(); })`)).trimEnd().split('\r\n');
+  assert.match(kcalCsv[1], /,mi,browser,,\d+$/);
+  assert.ok(Number(kcalCsv[1].split(',').at(-1)) >= k.kcal, `the record keeps the estimate: ${kcalCsv[1]}`);
+  // Remembered on this device: a new visit shows calories without asking again. Turning them off deletes the weight.
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo` : `${base}/remote.html?demo` });
+  await waitFor('demo connected again', s => s.status === 'Demo · Connected', 5000);
+  k = await kcalUi();
+  assert.ok(k.on && k.shown && !k.ask, 'calories and the weight are remembered');
+  await evaluate(`document.getElementById('kcalOn').click()`);
+  k = await kcalUi();
+  assert.ok(!k.on && !k.shown && !k.change, 'calories off again');
+  assert.deepEqual(k.saved, {}, 'turning calories off deletes the weight');
+  await stopClear('calories turned off');
   await tap('#disconnect');
 
   // A treadmill reporting 1.0-6.0: km/h, a visible warning, and + stops at 6.0.
