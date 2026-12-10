@@ -1,0 +1,12 @@
+menu "L400 remote"
+
+    config L400_MEASURE
+        bool "Measurement mode: print boot, connect, heap and touch timings to serial"
+        default n
+        help
+            Prints MEASURE lines (boot to first frame, time to connected, internal and DMA heap, touch-to-display
+            latency, app size) so this build can be compared with the Arduino build on the same board. See
+            docs/firmware-measurements.md. Build it from sdkconfig.measure into a build directory of its own.
+            Off, the firmware compiles to the same code as without it.
+
+endmenu
