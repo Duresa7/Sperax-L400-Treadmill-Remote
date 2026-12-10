@@ -1,6 +1,8 @@
 // Browser remote: Web Bluetooth + UI. Protocol and safety logic live in ftms.js.
-import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, parseSpeedRange, fmtMph, fmtTime, fmtDistance, hex } from './ftms.js';
+import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, parseSpeedRange, fmtMph, fmtSpeed, fmtTime, fmtDistance, speedIn, hex } from './ftms.js';
 import { HistoryStore, HistoryView, WalkRecorder, STORAGE_KEY } from './history.js';
+import { Settings, SETTINGS_KEY } from './settings.js';
+import { readPresets, presetRaw, presetValue } from './walk.js';
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -8,6 +10,18 @@ const log = (...a) => console.log('[L400]', ...a);
 
 let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null, demoProfile = 'l400';
 const hooked = new WeakSet();
+
+// ---------------- Settings (this device only) ----------------
+const settings = new Settings();                  // localStorage, or memory if the browser blocks it
+let presets = readPresets(settings.get('presets'));
+window.addEventListener('storage', e => {         // another tab changed a setting
+  if (e.key !== SETTINGS_KEY && e.key !== null) return;
+  settings.reload();
+  presets = readPresets(settings.get('presets'));
+});
+
+/** The unit speeds are shown in. */
+const displayUnit = () => remote?.speedRange.unit ?? 'mph';
 
 // ---------------- Session history (this device only) ----------------
 const walks = new HistoryStore();                 // localStorage, or memory if the browser blocks it
@@ -176,7 +190,63 @@ function showButtons() {
   $('demoUnit').textContent = demoProfile === 'kmh' ? 'Simulate the L400 (mph)' : 'Simulate a km/h treadmill';
 }
 
+// ---------------- Presets ----------------
+const presetButtons = [...document.querySelectorAll('.preset[data-preset]')];
+const presetInputs = [0, 1, 2].map(i => $(`preset${i}`));
+/** The target preset `i` sets on the connected treadmill (clamped to its range). */
+const presetTarget = i => presetRaw(presets.values[i], presets.unit, remote.speedRange);
+
+/** Fill the editor with the presets, in the unit speeds are shown in. */
+function fillPresetForm(note = '') {
+  const unit = displayUnit();
+  presetInputs.forEach((el, i) => {
+    const v = presets.values[i];
+    el.value = (presets.unit === unit ? v : speedIn(v * 100, presets.unit, unit)).toFixed(1);
+  });
+  setPresetNote(note);
+}
+function setPresetNote(text, bad = false) {
+  const range = remote?.speedRange;
+  const n = $('presetNote');
+  n.textContent = text || (range
+    ? `The belt goes to the nearest speed it offers, within ${fmtSpeed(range.min, range.unit, displayUnit())}–${fmtSpeed(range.max, range.unit, displayUnit())} ${displayUnit()}.`
+    : 'Kept in this browser. The belt goes to the nearest speed it offers.');
+  n.classList.toggle('bad', bad);
+}
+function savePresets(e) {
+  e.preventDefault();
+  const values = presetInputs.map(el => presetValue(el.value));
+  if (values.includes(null)) { setPresetNote('Enter three speeds above 0, like 2.5.', true); return; }
+  presets = { unit: displayUnit(), values };
+  const kept = settings.set('presets', presets);
+  fillPresetForm(kept ? 'Saved.' : "Saved for this visit only: this browser won't let the page store settings.");
+}
+function resetPresets() {
+  settings.set('presets', undefined);
+  presets = readPresets(undefined);
+  fillPresetForm('Back to 1.5 / 2.5 / 3.0 mph.');
+}
+function editPresets() {
+  $('settings').open = true;
+  fillPresetForm();
+  presetInputs[0].focus();
+  $('settings').scrollIntoView({ block: 'nearest' });
+}
+
+function renderPresets() {
+  const r = remote, unit = displayUnit();
+  presetButtons.forEach((b, i) => {
+    const raw = r ? presetTarget(i) : null;
+    const label = r ? fmtSpeed(raw, r.speedRange.unit, unit) : fmtSpeed(Math.round(presets.values[i] * 100), presets.unit, unit);
+    if (b.textContent !== label) b.textContent = label;
+    b.setAttribute('aria-pressed', String(!!r && r.target === raw));
+    b.setAttribute('aria-label', `Preset ${label} ${unit}`);
+  });
+  for (const el of document.querySelectorAll('.dunit')) el.textContent = unit;
+}
+
 function render() {
+  renderPresets();
   if (!remote) return;
   const r = remote;
   const txt = mode === 'demo' ? `Demo · ${r.statusText()}` : r.statusText();
@@ -209,6 +279,12 @@ $('stop').addEventListener('pointerdown', doStop);                // fires on to
 $('stop').addEventListener('keydown', e => { if (e.key === 'Enter') doStop(); });
 $('start').addEventListener('click', () => remote?.start());      // needs a full tap
 
+for (const [i, b] of presetButtons.entries()) b.addEventListener('click', () => remote?.setTarget(presetTarget(i)));
+$('presetEdit').addEventListener('click', editPresets);
+$('presetForm').addEventListener('submit', savePresets);
+$('presetReset').addEventListener('click', resetPresets);
+$('settings').addEventListener('toggle', () => { if ($('settings').open) fillPresetForm(); });
+
 for (const [id, dir] of [['plus', 1], ['minus', -1]]) {           // tap = one step, hold = repeat
   const b = $(id); let hold = null;
   const end = () => { clearTimeout(hold); clearInterval(hold); hold = null; };
@@ -236,6 +312,7 @@ $('demoUnit').onclick = switchDemoTreadmill;
 
 if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
 showButtons();
+renderPresets();
 const demoParam = new URLSearchParams(location.search).get('demo');
 if (demoParam !== null) {                                       // remote.html?demo, or ?demo=kmh
   if (demoParam in SIM_PROFILES) demoProfile = demoParam;
