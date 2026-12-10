@@ -267,7 +267,7 @@ function renderPresets() {
 }
 
 // ---------------- Walk timer ----------------
-let audio = null, timerDone = '';
+let audio = null, timerDone = '', timerError = '';
 /** Sound needs a user gesture first: called when the timer is set. */
 function unlockAudio() {
   try { audio ??= new AudioContext(); audio.resume().catch(() => {}); } catch { audio = null; }
@@ -298,11 +298,11 @@ function setTimer(e) {
   const goal = timerGoal($('timerN').value, unit);
   if (!goal) {
     const lim = TIMER_LIMITS[unit];
-    $('timerNote').textContent = `Enter ${lim.lo} to ${lim.hi} ${unit === 'min' ? 'minutes' : DIST_NAME[unit]}.`;
-    $('timerNote').classList.add('bad');
+    timerError = `Enter ${lim.lo} to ${lim.hi} ${unit === 'min' ? 'minutes' : DIST_NAME[unit]}.`;
+    renderTimer();
     return;
   }
-  timerDone = '';
+  timerDone = timerError = '';
   timer.set(goal, remote ? walkNow() : { s: 0, m: 0, running: false, paused: false });
   settings.set('timer', { n: Number($('timerN').value), unit: $('timerUnit').value });
   renderTimer();
@@ -317,9 +317,9 @@ function renderTimer() {
   $('timerOn').hidden = !on;
   $('timerUnit').options[1].textContent = DIST_NAME[distUnit()];
   const note = $('timerNote');
-  note.classList.remove('bad');
-  if (!on) note.textContent = timerDone || `Warns ${WARN_S} s ahead, then slows to the lowest speed for ${COOLDOWN_S / 60} minute before STOP.`;
-  else note.textContent = 'Cancel it any time. STOP always works.';
+  note.classList.toggle('bad', !on && !!timerError);   // a refused entry stays up until the next try
+  note.textContent = on ? 'Cancel it any time. STOP always works.'
+    : timerError || timerDone || `Warns ${WARN_S} s ahead, then slows to the lowest speed for ${COOLDOWN_S / 60} minute before STOP.`;
   const left = on && w ? timer.left(w) : null;
   if (on) {
     const g = timer.goal, du = displayUnit();
@@ -408,6 +408,7 @@ for (const [i, b] of presetButtons.entries()) b.addEventListener('click', () => 
 for (const b of unitButtons) b.addEventListener('click', () => chooseUnit(b.dataset.unit));
 $('presetEdit').addEventListener('click', editPresets);
 $('timerForm').addEventListener('submit', setTimer);
+$('timerForm').addEventListener('input', () => { timerError = ''; });
 $('keyConfirmYes').addEventListener('click', confirmKeyStart);
 $('keyConfirmNo').addEventListener('click', hideKeyConfirm);
 $('timerExtend').addEventListener('click', extendTimer);
