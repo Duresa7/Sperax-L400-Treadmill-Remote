@@ -376,7 +376,6 @@ static void render(uint32_t now) {
 // ---------------- Setup / loop ----------------
 void setup() {
   Serial.begin(115200);
-  delay(200);
   Serial.println("\nL400 BLE remote");
   for (int p : {PIN_BTN_STARTSTOP, PIN_BTN_STOP, PIN_BTN_PLUS, PIN_BTN_MINUS}) pinMode(p, INPUT_PULLUP);
   pinMode(PIN_LED, OUTPUT);
