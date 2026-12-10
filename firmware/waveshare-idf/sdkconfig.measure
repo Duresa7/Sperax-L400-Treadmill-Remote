@@ -1,0 +1,4 @@
+# Layered over sdkconfig.defaults for the measurement build (docs/firmware-measurements.md):
+#   idf.py -B build-measure -DSDKCONFIG=build-measure/sdkconfig \
+#          -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.measure" build
+CONFIG_L400_MEASURE=y
