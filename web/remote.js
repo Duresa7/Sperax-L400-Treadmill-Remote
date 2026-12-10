@@ -9,6 +9,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log = (...a) => console.log('[L400]', ...a);
 
 let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null, demoProfile = 'l400';
+// remote.html?demo&fast: the simulated treadmill's time and distance count 10x faster (for trying the timer, and the e2e test).
+const demoTimeScale = new URLSearchParams(location.search).has('fast') ? 10 : 1;
 const hooked = new WeakSet();
 
 // ---------------- Settings (this device only) ----------------
@@ -150,7 +152,7 @@ function startDemo() {
   stopDemo();
   mode = 'demo';
   historyView.use(demoWalks, { demo: true });
-  const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b), profile: SIM_PROFILES[demoProfile] });
+  const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b), profile: SIM_PROFILES[demoProfile], timeScale: demoTimeScale });
   newRemote(async b => { if (!remote.connected) return false; s.write(b); return true; });
   s.write(cmd.requestControl());
   setTimeout(() => { if (sim === s) demoConnect(); }, 300);
