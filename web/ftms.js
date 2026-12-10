@@ -407,11 +407,18 @@ export class SimTreadmill {
     this.dist = 0;
     this.elapsed = 0;
     this.last = now();
+    this.closed = false;
+    this.pending = new Set();
     this.iv = timers.setInterval(() => this.step(), 100);
     this.secAcc = 0;
   }
 
-  close() { this.timers.clearInterval(this.iv); }
+  close() {
+    this.closed = true;
+    this.timers.clearInterval(this.iv);
+    for (const t of this.pending) this.timers.clearTimeout(t);
+    this.pending.clear();
+  }
   trainingIdle() { return this.state === 'idle'; }
   /** Supported Speed Range (0x2AD4) as the treadmill would answer a read. */
   readSpeedRange() {
@@ -419,7 +426,11 @@ export class SimTreadmill {
     return Uint8Array.of(min & 0xff, min >> 8, max & 0xff, max >> 8, step & 0xff, step >> 8);
   }
 
-  later(ms, fn) { this.timers.setTimeout(fn, ms); }
+  later(ms, fn) {
+    if (this.closed) return;
+    const t = this.timers.setTimeout(() => { this.pending.delete(t); if (!this.closed) fn(); }, ms);
+    this.pending.add(t);
+  }
   // Replies and statuses share one delay, so they arrive in the order the treadmill made them, as they
   // do over Bluetooth. (A status scheduled later used to be able to overtake a reply.)
   reply(op, r) { this.later(40, () => this.onCp(Uint8Array.of(0x80, op, r))); }
@@ -433,9 +444,9 @@ export class SimTreadmill {
     if (op === OP.START) {
       this.reply(op, 1); this.status(0x04);
       if (this.state === 'idle' || this.state === 'stopping') {
-        this.state = 'countdown'; this.cdUntil = this.now() + 3500; this.elapsed = 0; this.dist = 0;
+        this.state = 'countdown'; this.cdUntil = this.now() + 3500; this.speed = 0; this.elapsed = 0; this.dist = 0;
       } else if (this.state === 'paused') {                    // resume: same countdown, counters kept
-        this.state = 'countdown'; this.cdUntil = this.now() + 3500;
+        this.state = 'countdown'; this.cdUntil = this.now() + 3500; this.speed = 0;
       }
     } else if (op === OP.STOP_PAUSE && d[1] === STOP_PARAM.PAUSE) {
       if (this.pause === 'rejected') { this.reply(op, 2); return; }

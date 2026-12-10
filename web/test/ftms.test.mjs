@@ -645,3 +645,32 @@ test('the simulator sends replies and statuses in the order it made them', async
   assert.ok(i01 >= 0 && i01 < iStart, `the idle status comes before the reply to the later START: ${events.join(' | ')}`);
   sim.close();
 });
+
+test('closing the simulator cancels replies and statuses still in flight', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const events = [];
+  const sim = new SimTreadmill({ onCp: b => events.push(hex(b)), onStatus: b => events.push(hex(b)), onData: () => {} });
+  sim.write(cmd.requestControl());
+  sim.write(cmd.start());
+  sim.close();
+  t.mock.timers.tick(200);
+  assert.deepEqual(events, []);
+});
+
+test('START while slowing down begins its countdown at speed 0', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const speeds = [];
+  const sim = new SimTreadmill({ onCp: () => {}, onStatus: () => {}, onData: b => speeds.push(parseTreadmillData(b).speedRaw) });
+  sim.write(cmd.requestControl());
+  sim.write(cmd.start());
+  t.mock.timers.tick(5000);                // running at 0.6
+  sim.write(cmd.speed(200));
+  t.mock.timers.tick(4000);                // ramped up to 2.0
+  sim.write(cmd.stop());
+  t.mock.timers.tick(1000);                // still slowing down (~1.5 mph)
+  speeds.length = 0;
+  sim.write(cmd.start());
+  t.mock.timers.tick(2500);                // mid-countdown
+  assert.ok(speeds.length > 0 && speeds.every(s => s === 0), `expected speed 0 during countdown, got ${speeds}`);
+  sim.close();
+});
