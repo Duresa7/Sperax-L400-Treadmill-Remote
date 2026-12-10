@@ -1,5 +1,5 @@
 // Browser remote: Web Bluetooth + UI. Protocol and safety logic live in ftms.js.
-import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, parseSpeedRange, fmtMph, fmtSpeed, fmtTime, fmtDistance, speedIn, hex } from './ftms.js';
+import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, SIM_PAUSE, parseSpeedRange, fmtMph, fmtSpeed, fmtTime, fmtDistance, speedIn, hex } from './ftms.js';
 import { HistoryStore, HistoryView, WalkRecorder, STORAGE_KEY } from './history.js';
 import { Settings, SETTINGS_KEY } from './settings.js';
 import { readPresets, presetRaw, presetValue, WalkTimer, timerGoal, TIMER_LIMITS, EXTEND_S, COOLDOWN_S, WARN_S, M_PER } from './walk.js';
@@ -11,6 +11,8 @@ const log = (...a) => console.log('[L400]', ...a);
 let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null, demoProfile = 'l400';
 // remote.html?demo&fast: the simulated treadmill's time and distance count 10x faster (for trying the timer, and the e2e test).
 const demoTimeScale = new URLSearchParams(location.search).has('fast') ? 10 : 1;
+// What the simulated treadmill does with PAUSE: 'supported' or 'ignored' (Simulate pause ignored), or ?demo&pause=rejected.
+let demoPause = (p => (SIM_PAUSE.includes(p) ? p : 'supported'))(new URLSearchParams(location.search).get('pause'));
 const hooked = new WeakSet();
 
 // ---------------- Settings (this device only) ----------------
@@ -185,7 +187,7 @@ function startDemo() {
   stopDemo();
   mode = 'demo';
   historyView.use(demoWalks, { demo: true });
-  const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b), profile: SIM_PROFILES[demoProfile], timeScale: demoTimeScale });
+  const s = sim = new SimTreadmill({ onCp: b => remote.onCp(b), onStatus: b => remote.onStatus(b), onData: b => remote.onData(b), profile: SIM_PROFILES[demoProfile], timeScale: demoTimeScale, pause: demoPause });
   newRemote(async b => { if (!remote.connected) return false; s.write(b); return true; });
   s.write(cmd.requestControl());
   setTimeout(() => { if (sim === s) demoConnect(); }, 300);
@@ -194,6 +196,11 @@ function startDemo() {
 function switchDemoTreadmill() {
   if (mode !== 'demo') return;
   demoProfile = demoProfile === 'kmh' ? 'l400' : 'kmh';
+  startDemo();
+}
+function switchDemoPause() {
+  if (mode !== 'demo') return;
+  demoPause = demoPause === 'supported' ? 'ignored' : 'supported';
   startDemo();
 }
 function stopDemo() {
@@ -223,6 +230,7 @@ function showButtons() {
   $('disconnect').textContent = mode === 'demo' ? 'Exit demo' : 'Disconnect';
   $('demoTools').classList.toggle('on', mode === 'demo');
   $('demoUnit').textContent = demoProfile === 'kmh' ? 'Simulate the L400 (mph)' : 'Simulate a km/h treadmill';
+  $('demoPause').textContent = demoPause === 'supported' ? 'Simulate pause ignored' : 'Simulate pause supported';
 }
 
 // ---------------- Presets ----------------
@@ -478,6 +486,7 @@ $('demo').onclick = startDemo;
 $('disconnect').onclick = disconnect;
 $('dropLink').onclick = dropLink;
 $('demoUnit').onclick = switchDemoTreadmill;
+$('demoPause').onclick = switchDemoPause;
 
 if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
 showButtons();
