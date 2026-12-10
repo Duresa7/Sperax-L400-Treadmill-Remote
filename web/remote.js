@@ -224,6 +224,18 @@ async function keepAwake(on) {
 
 function setStatus(text, cls) { const s = $('status'); s.textContent = text; s.className = cls; }
 
+// A header button whose label switches: keep it as wide as its widest label, so switching never re-wraps the
+// header and moves STOP (desktop STOP sits right under the header).
+function setSwapLabel(el, labels, i) {
+  if (!el.style.minWidth && el.offsetParent) {   // measure once it's on screen; in em, so it fits any layout's font
+    const cs = getComputedStyle(el), fs = parseFloat(cs.fontSize);
+    const extra = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((t, k) => t + parseFloat(cs[k]), 0);
+    let w = 0;
+    for (const l of labels) { el.textContent = l; w = Math.max(w, el.getBoundingClientRect().width - extra); }
+    el.style.minWidth = `${(w / fs + 0.05).toFixed(3)}em`;   // content width: these buttons are content-box (remote.css)
+  }
+  el.textContent = labels[i];
+}
 function showButtons() {
   $('connect').hidden = mode === 'ble';
   $('demo').hidden = !!mode;
@@ -231,8 +243,8 @@ function showButtons() {
   $('disconnect').textContent = mode === 'demo' ? 'Exit demo' : 'Disconnect';
   $('nobt').classList.toggle('on', !navigator.bluetooth && mode !== 'demo');
   $('demoTools').classList.toggle('on', mode === 'demo');
-  $('demoUnit').textContent = demoProfile === 'kmh' ? 'the L400 (mph)' : 'km/h treadmill';
-  $('demoPause').textContent = demoPause === 'supported' ? 'pause ignored' : 'pause supported';
+  setSwapLabel($('demoUnit'), ['the L400 (mph)', 'km/h treadmill'], demoProfile === 'kmh' ? 0 : 1);
+  setSwapLabel($('demoPause'), ['pause ignored', 'pause supported'], demoPause === 'supported' ? 0 : 1);
 }
 
 // ---------------- Presets ----------------

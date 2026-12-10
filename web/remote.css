@@ -92,6 +92,7 @@ mouse attached also reports. */
 #rangeWarn.on { display: block; }
 #rangeWarn a { color: var(--step); font-weight: 600; }
 #demoTools { display: none; } #demoTools.on { display: inline-flex; align-items: center; gap: 8px; }
+#demoTools .hbtn { box-sizing: content-box; }   /* min-width (set by remote.js) is the label's width only */
 /* Settings and Past walks: below the readout, collapsed by default, and the walk list scrolls inside a
 short box. */
 .card.panel { margin: 0 0 20px; padding: 0; }
