@@ -137,6 +137,18 @@ try {
     distUnit: document.querySelector('#timerUnit option[value=dist]').textContent })`));
   const setTimer = (n, unit = 'min') => evaluate(`(() => { document.getElementById('timerN').value = '${n}';
     document.getElementById('timerUnit').value = '${unit}'; document.getElementById('timerForm').requestSubmit(); })()`);
+  // Real key presses (DevTools Input), delivered to whatever has focus. modifiers: 2 = Ctrl.
+  const KEYS = { ' ': ['Space', 32], Escape: ['Escape', 27], ArrowUp: ['ArrowUp', 38], ArrowDown: ['ArrowDown', 40], s: ['KeyS', 83] };
+  const press = async (key, modifiers = 0) => {
+    const [code, windowsVirtualKeyCode] = KEYS[key];
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers, text: key.length === 1 && !modifiers ? key : undefined });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers });
+  };
+  const focus = sel => evaluate(`(() => { const el = document.querySelector('${sel}'); el.focus({ preventScroll: true }); return document.activeElement === el; })()`);
+  const keyPrompt = () => evaluate(`document.getElementById('keyConfirm').classList.contains('on')`);
+  const unitPressed = () => evaluate(`document.querySelector('.units [aria-pressed=true]').dataset.unit`);
+  const forgetUnitChoice = () => evaluate(`(() => { const s = JSON.parse(localStorage.getItem('l400.settings.v1') || '{}'); delete s.units;
+    localStorage.setItem('l400.settings.v1', JSON.stringify(s)); })()`);
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   // STOP is where it was (`ref`), fully on screen, and on top: nothing covers its centre or its corners.
   const stopClear = async (label, ref) => {
@@ -204,6 +216,63 @@ try {
   await sleep(200);
   await stopClear('presets edited, back at the top', stopHome);
 
+  // ---- Keyboard: Space / Esc STOP from any control, arrows step the speed (not in a field), S starts after a confirmation ----
+  assert.equal(await evaluate(`(() => { const h = document.querySelector('#stop .khint'); return getComputedStyle(h).display !== 'none' && h.textContent; })()`),
+    'Keyboard: Space = STOP', 'the keyboard hint is visible');
+  await evaluate('document.activeElement.blur()');
+  await press('ArrowDown');
+  await waitFor('Down steps the speed', s => s.target === '3.7', 2000);
+  await press('ArrowUp');
+  await waitFor('Up steps the speed', s => s.target === '3.8', 2000);
+  assert.ok(await focus('#timerN'));
+  await press('ArrowUp');
+  await sleep(200);
+  assert.equal((await ui()).target, '3.8', 'in a number field the arrows belong to the field');
+  await press('s');
+  await sleep(300);
+  assert.equal(await keyPrompt(), false, 'S while typing in a field does nothing');
+  await stopClear('typing in the timer field (the browser scrolls it into view)');
+  await evaluate('window.scrollTo(0, 0)');
+  await sleep(100);
+  assert.ok(await focus('.preset[data-preset="0"]'));
+  await press('s', 2);
+  await sleep(300);
+  assert.equal(await keyPrompt(), false, 'Ctrl+S is the browser\'s, not START');
+  await press('s');
+  assert.equal(await keyPrompt(), true, 'the first S asks first');
+  await stopClear('S prompt shown', stopHome);
+  await sleep(1000);
+  assert.equal((await ui()).running, false, 'nothing starts until it is confirmed');
+  await press('s');
+  await waitFor('second S starts the belt', s => s.running, 3000);
+  assert.equal(await keyPrompt(), false);
+  assert.ok(await focus('.preset[data-preset="0"]'));
+  await press(' ');
+  await waitFor('Space on a focused preset stops the belt', s => !s.running, 3000);
+  assert.equal((await ui()).target, '3.8', 'Space did not press the focused preset');
+  await press('s');
+  await waitFor('S starts at once after the first time', s => s.running, 3000);
+  assert.equal(await keyPrompt(), false, 'no second confirmation in the same visit');
+  assert.ok(await focus('#timerN'));
+  await press('Escape');
+  await waitFor('Esc while typing in a field stops the belt', s => !s.running, 3000);
+  await evaluate('document.activeElement.blur()');
+
+  // ---- Units: km/h converts what's shown, the treadmill keeps its mph steps; the choice is saved ----
+  await tap('.units [data-unit="km/h"]');
+  let u = await waitFor('km/h shown', s => s.unit === 'km/h', 2000);
+  assert.equal(u.target, '6.1', '3.8 mph');
+  assert.match(u.dist, / km$/);
+  await waitFor('presets in km/h', x => x.labels.join() === '1.9,3.2,6.1', 2000, presets);
+  assert.equal(await evaluate(`JSON.parse(localStorage.getItem('l400.settings.v1')).units`), 'km/h');
+  await stopClear('km/h shown', stopHome);
+  await press('ArrowDown');
+  await waitFor('one L400 step down, shown in km/h', s => s.target === '6.0', 2000);   // 3.7 mph
+  await press('ArrowUp');
+  await tap('.units [data-unit="mph"]');
+  u = await waitFor('mph again', s => s.unit === 'mph', 2000);
+  assert.equal(u.target, '3.8');
+
   // ---- History: the first walk (closed by the auto-STOP) is listed, but demo walks are never saved ----
   let h = await waitFor('demo walk in the history', x => x.count >= 1, 3000, history);
   assert.match(h.first, /\d+:\d\d · \d+\.\d\d mi · \d+\.\d mph$/);
@@ -257,6 +326,7 @@ try {
   assert.match(h.note, /Kept in this browser only/);
   assert.equal(h.count, 0);
 
+  await forgetUnitChoice();                                  // pages below start in each treadmill's own unit
   // ---- Walk timer, on a demo whose clock runs 10x: warning, +5 min, cancel, then cool-down at the minimum and STOP ----
   await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo&fast` : `${base}/remote.html?demo&fast` });
   await waitFor('fast demo connected', s => s.status === 'Demo · Connected', 5000);
@@ -312,6 +382,7 @@ try {
   assert.match(kmh.dist, / km$/);
   assert.equal(kmh.rangeWarn, true, 'unusual range warning is shown');
   assert.equal((await timerUi()).distUnit, 'km', 'a km/h treadmill times distance in km');
+  assert.equal(await unitPressed(), 'km/h', 'with no unit chosen, the treadmill\'s own unit is shown');
   // The presets saved on the L400 page carry over, converted to km/h and clamped to 1.0-6.0.
   await waitFor('saved presets in km/h', x => x.labels.join() === '1.9,3.2,6.0', 2000, presets);
   await evaluate(`document.getElementById('presetReset').click()`);
@@ -323,6 +394,19 @@ try {
   await waitFor('target clamped to 6.0', s => s.target === '6.0', 2000);
   await tap('#plus');
   assert.equal((await ui()).target, '6.0');
+  // Shown in mph, the km/h treadmill keeps its own range in the warning. The choice survives a reload.
+  await tap('.units [data-unit="mph"]');
+  u = await waitFor('km/h treadmill shown in mph', s => s.unit === 'mph', 2000);
+  assert.equal(u.target, '3.7', '6.0 km/h');
+  assert.match(u.dist, / mi$/);
+  assert.equal(await evaluate(`document.querySelector('.nativeRange').textContent`), '1.0–6.0');
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo=kmh` : `${base}/remote.html?demo=kmh` });
+  u = await waitFor('reloaded, still in mph', s => s.status === 'Demo · Connected' && s.unit === 'mph', 5000);
+  assert.equal(u.target, '0.6', '1.0 km/h');
+  assert.equal(await unitPressed(), 'mph');
+  await tap('.units [data-unit="km/h"]');
+  await waitFor('back to km/h', s => s.unit === 'km/h' && s.target === '1.0', 2000);
+  await tap('.units [data-unit="mph"]');                     // so the L400 below shows mph
   await tap('#demoUnit');                                    // back to the L400 from the demo tools
   await waitFor('switched to the L400', s => s.status === 'Demo · Connected' && s.unit === 'mph' && !s.rangeWarn && s.target === '0.6', 5000);
 
