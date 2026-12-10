@@ -24,12 +24,15 @@ That's it. Next time, double-click **Start L400 Remote** and click Connect. Clos
 
 | | |
 |---|---|
-| **START** | Starts the belt (3-second countdown, then 0.6 mph). |
+| **START** | Starts the belt (3-second countdown, then 0.6 mph). Keyboard: **S**. The first time per visit, it asks you to press S again to be sure. |
 | **STOP** | Stops immediately. Also: **Space** or **Esc** on the keyboard. |
 | **+ / −** | Speed in 0.1 mph steps, 0.6 to 3.8 mph (the range the treadmill reports). Hold to change faster. Keyboard: **↑ / ↓**. |
 | **Target** | Set it before pressing START and the belt goes to that speed once it starts moving. |
+| **mph / km/h** | The switch at the top right of the speed panel picks how speeds and distances are shown. This computer remembers it. The treadmill still changes speed in its own steps (0.1 mph on the L400). |
 | **Presets** | The three buttons under the target set it in one tap (1.5, 2.5 and 3.0 mph to start with). **Edit** changes them. They're saved in this browser. A preset outside the treadmill's range uses the nearest speed it offers. |
 | **Walk timer** | *Stop after* N minutes (or miles), then **Set timer**. The belt stops when the time is up. For the last minute it slows to its lowest speed to cool down. 30 seconds before that, a yellow banner appears (with three beeps if your browser allows sound) offering **+5 min** or **Cancel timer**. |
+
+The keys work wherever the focus is, even on another button. Space and Esc always STOP. The arrow keys change the speed, except while you're typing in a box (the timer, a preset). The STOP button reminds you: *Keyboard: Space = STOP*.
 
 The page keeps your screen awake while connected.
 
