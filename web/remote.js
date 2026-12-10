@@ -330,7 +330,27 @@ function renderTimer() {
   if (last && Number.isFinite(last.n) && (last.unit === 'min' || last.unit === 'dist')) { $('timerN').value = String(last.n); $('timerUnit').value = last.unit; }
 }
 
+// ---------------- S = START from the keyboard ----------------
+// The first time per visit it asks: press S again within 10 s (or Start) to confirm. After that, S starts.
+let keyStartOk = false, keyConfirmUntil = 0;
+const canStart = () => !!remote?.connected && !remote.running;
+function keyStart() {
+  if (!canStart()) return;
+  if (keyStartOk || Date.now() < keyConfirmUntil) { confirmKeyStart(); return; }
+  keyConfirmUntil = Date.now() + 10000;
+  $('keyConfirm').classList.add('on');
+}
+function confirmKeyStart() {
+  const ok = canStart();
+  hideKeyConfirm();
+  if (!ok) return;
+  keyStartOk = true;
+  remote.start();
+}
+function hideKeyConfirm() { keyConfirmUntil = 0; $('keyConfirm').classList.remove('on'); }
+
 function render() {
+  if (keyConfirmUntil && (Date.now() > keyConfirmUntil || !canStart())) hideKeyConfirm();
   renderPresets();
   renderTimer();
   if (!remote) return;
@@ -361,7 +381,7 @@ setInterval(async () => {
 }, 80);
 
 // ---------------- Input ----------------
-function doStop() { if (remote) remote.stop(); }
+function doStop() { hideKeyConfirm(); if (remote) remote.stop(); }
 $('stop').addEventListener('pointerdown', doStop);                // fires on touch-down: fastest
 $('stop').addEventListener('keydown', e => { if (e.key === 'Enter') doStop(); });
 $('start').addEventListener('click', () => remote?.start());      // needs a full tap
@@ -369,6 +389,8 @@ $('start').addEventListener('click', () => remote?.start());      // needs a ful
 for (const [i, b] of presetButtons.entries()) b.addEventListener('click', () => remote?.setTarget(presetTarget(i)));
 $('presetEdit').addEventListener('click', editPresets);
 $('timerForm').addEventListener('submit', setTimer);
+$('keyConfirmYes').addEventListener('click', confirmKeyStart);
+$('keyConfirmNo').addEventListener('click', hideKeyConfirm);
 $('timerExtend').addEventListener('click', extendTimer);
 for (const id of ['timerCancel', 'timerBannerCancel']) $(id).addEventListener('click', cancelTimer);
 $('presetForm').addEventListener('submit', savePresets);
@@ -395,6 +417,8 @@ for (const type of ['keydown', 'keyup']) {
   window.addEventListener(type, e => {
     if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (type === 'keydown' && !e.repeat) doStop(); }
     if (type === 'keydown' && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !inField(e.target)) { e.preventDefault(); remote?.adjust(e.key === 'ArrowUp' ? 1 : -1); }
+    // S = START (not with Ctrl/Cmd/Alt, which are browser shortcuts, and not while typing in a field).
+    if (type === 'keydown' && (e.key === 's' || e.key === 'S') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !inField(e.target)) { e.preventDefault(); keyStart(); }
   }, true);
 }
 

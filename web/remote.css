@@ -58,6 +58,7 @@ calories) can resize or move it. */
 .banner.on { display: flex; }
 .banner p { margin: 0; font-size: 20px; font-variant-numeric: tabular-nums; }
 .banner .hactions { margin: 0; }
+.banner kbd { border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; }
 #lost { position: absolute; inset: 0; background: var(--lost); color: #fff; padding: 28px; display: none; }
 #lost.on { display: block; }
 #lost h2 { font-size: 40px; margin: 0 0 12px; }
