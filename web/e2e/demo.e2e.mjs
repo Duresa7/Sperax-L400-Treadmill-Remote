@@ -514,6 +514,13 @@ try {
   }
   console.log(bundle ? 'e2e demo (web bundle under /l400/ with the CSP): ok' : 'e2e demo: ok');
 } finally {
+  // Quit over DevTools. Edge on Windows hands off to another process at launch, so kill() alone
+  // would leave a headless browser running after every run.
+  if (ws?.readyState === WebSocket.OPEN) {
+    const gone = new Promise(r => ws.addEventListener('close', r));
+    ws.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
+    await Promise.race([gone, sleep(3000)]);
+  }
   ws?.close();
   browser.kill();
   server.close();
