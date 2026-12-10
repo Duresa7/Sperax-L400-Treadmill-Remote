@@ -143,35 +143,51 @@ static void applySpeedRange(const uint8_t *d, size_t n) {
                 rangeUnusual ? " - looks unusual, check the treadmill's display" : "");
 }
 
-// ---------------- Connection ----------------
-static bool connectTreadmill() {
+// ---------------- Scan (in the background) ----------------
+// NimBLE scans in its own task, in 1.5 s windows that loop() restarts. The callback only notes
+// the first SPERAX_L400_ advertiser; loop() then stops the scan and connects. Nothing here
+// blocks loop(), so the screen and the serial port keep working while it searches.
+static const uint32_t SCAN_WINDOW_MS = 1500, CONNECT_RETRY_MS = 500;
+static std::atomic<bool> scanHit{false};  // set once scanAddr/scanName hold a treadmill
+static NimBLEAddress scanAddr;
+static char scanName[32];
+static std::atomic<uint16_t> scanSeen{0};  // advertisers seen, for the "Searching" log
+static uint32_t nextScanMs = 0;
+
+class ScanCB : public NimBLEScanCallbacks {
+  void onDiscovered(const NimBLEAdvertisedDevice *) override { scanSeen++; }
+  void onResult(const NimBLEAdvertisedDevice *d) override {
+    if (scanHit.load(std::memory_order_acquire)) return;  // loop() hasn't taken the last one yet
+    std::string name = d->getName();
+    if (name.rfind(NAME_PREFIX, 0) != 0) return;
+    scanAddr = d->getAddress();
+    size_t i = 0;
+    for (; i < name.size() && i < sizeof scanName - 1; i++) scanName[i] = isprint((uint8_t)name[i]) ? name[i] : '?';
+    scanName[i] = '\0';
+    scanHit.store(true, std::memory_order_release);
+  }
+};
+static ScanCB scanCB;
+
+static void scanInit() {
   NimBLEScan *scan = NimBLEDevice::getScan();
-  scan->setActiveScan(true);
+  scan->setScanCallbacks(&scanCB);
+  scan->setActiveScan(true);  // the name can be in the scan response
   scan->setInterval(100);
   scan->setWindow(99);
-  NimBLEScanResults res = scan->getResults(1500, false);
-  const NimBLEAdvertisedDevice *found = nullptr;
-  for (int i = 0; i < res.getCount(); i++) {
-    const NimBLEAdvertisedDevice *d = res.getDevice(i);
-    if (d->getName().rfind(NAME_PREFIX, 0) == 0) { found = d; break; }
-  }
-  if (!found) {
-    static uint32_t lastLog = 0;
-    if (millis() - lastLog > 10000) {
-      lastLog = millis();
-      Serial.printf("Searching for %s... (%d BLE devices in range)\n", NAME_PREFIX, res.getCount());
-    }
-    return false;
-  }
-  Serial.printf("Found %s (%s), connecting...\n", found->getName().c_str(),
-                found->getAddress().toString().c_str());
+  scan->setMaxResults(0);  // callbacks only: nothing piles up while it scans
+}
+
+// ---------------- Connection ----------------
+static bool connectTreadmill(const NimBLEAddress &addr) {
+  Serial.printf("Found %s (%s), connecting...\n", scanName, addr.toString().c_str());
 
   if (!client) {
     client = NimBLEDevice::createClient();
     client->setClientCallbacks(&clientCB, false);
     client->setConnectTimeout(5000);
   }
-  if (!client->connect(found)) { Serial.println("connect failed"); return false; }
+  if (!client->connect(addr)) { Serial.println("connect failed"); return false; }
 
   NimBLERemoteService *svc = client->getService(UUID_FTMS);
   NimBLERemoteCharacteristic *cp = svc ? svc->getCharacteristic(UUID_CP) : nullptr;
@@ -205,6 +221,29 @@ static bool connectTreadmill() {
   connected = true;
   Serial.println("Connected.");
   return true;
+}
+
+// Called by loop() while disconnected: keeps the scan running, and connects once the scan has
+// seen the treadmill. Returns true when it connected.
+static bool searchStep(uint32_t now) {
+  NimBLEScan *scan = NimBLEDevice::getScan();
+  if (scanHit.load(std::memory_order_acquire)) {
+    scan->stop();  // a stopped scan calls no more callbacks, so scanAddr is ours to read
+    NimBLEAddress addr = scanAddr;
+    scanHit.store(false, std::memory_order_release);
+    if (connectTreadmill(addr)) return true;
+    nextScanMs = millis() + CONNECT_RETRY_MS;
+    return false;
+  }
+  if (scan->isScanning() || (int32_t)(now - nextScanMs) < 0) return false;
+  static uint32_t lastLog = 0;
+  if (now - lastLog > 10000) {
+    lastLog = now;
+    Serial.printf("Searching for %s... (%u BLE devices seen)\n", NAME_PREFIX, (unsigned)scanSeen.load());
+  }
+  scanSeen = 0;
+  if (!scan->start(SCAN_WINDOW_MS, false, true)) nextScanMs = now + 100;  // the BLE stack isn't ready yet
+  return false;
 }
 
 // ---------------- Commands ----------------
@@ -427,6 +466,7 @@ void setup() {
   lvgl_port_unlock();
 
   NimBLEDevice::init("L400-Remote");
+  scanInit();
 }
 
 void loop() {
@@ -441,15 +481,12 @@ void loop() {
     for (; steps > 0; steps--) adjustSpeed(+1);  // presets still work offline
     for (; steps < 0; steps++) adjustSpeed(-1);
     updateUi(now);
-    static uint32_t lastTry = 0;
-    if (now - lastTry > 500) {
-      if (connectTreadmill() && lostWhileRunning) {
-        Serial.println("Reconnected after losing link mid-run -> STOP");
-        cmdStop();
-        lostWhileRunning = false;
-      }
-      lastTry = millis();
+    if (searchStep(now) && lostWhileRunning) {
+      Serial.println("Reconnected after losing link mid-run -> STOP");
+      cmdStop();
+      lostWhileRunning = false;
     }
+    delay(5);
     return;
   }
 
