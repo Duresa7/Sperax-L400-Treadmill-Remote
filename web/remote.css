@@ -64,7 +64,7 @@ calories) can resize or move it. */
 #demoTools { display: none; } #demoTools.on { display: inline-flex; gap: 8px; }
 /* Settings and Past walks: below the readout, collapsed by default, and the walk list scrolls inside a
 short box. */
-.panel { margin: 0 0 20px; padding: 0; }
+.card.panel { margin: 0 0 20px; padding: 0; }
 .panel summary { padding: 16px 22px; cursor: pointer; }
 .panel summary:focus-visible { outline: 3px solid var(--step); outline-offset: -3px; }
 .panel fieldset { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
