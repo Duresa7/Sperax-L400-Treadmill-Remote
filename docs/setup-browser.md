@@ -25,6 +25,7 @@ That's it. Next time, double-click **Start L400 Remote** and click Connect. Clos
 | | |
 |---|---|
 | **START** | Starts the belt (3-second countdown, then 0.6 mph). Keyboard: **S**. The first time per visit, it asks you to press S again to be sure. |
+| **PAUSE / RESUME** | While the belt runs, START turns into **PAUSE**: the belt stops but the walk stays open. **RESUME** starts it again (with the countdown) and the time and distance carry on. If the treadmill can't pause, the remote stops the belt instead and still keeps the walk. **STOP** always ends the walk. |
 | **STOP** | Stops immediately. Also: **Space** or **Esc** on the keyboard. |
 | **+ / −** | Speed in 0.1 mph steps, 0.6 to 3.8 mph (the range the treadmill reports). Hold to change faster. Keyboard: **↑ / ↓**. |
 | **Target** | Set it before pressing START and the belt goes to that speed once it starts moving. |
@@ -49,7 +50,11 @@ Walks are stored only in this browser on this computer. Nothing is uploaded. Cle
 
 ## Try it without a treadmill
 
-Press **Try demo**. A simulated treadmill behaves like the real one, including the countdown. **Simulate link loss** shows what happens when Bluetooth drops mid-walk. **Simulate a km/h treadmill** shows what a non-L400 treadmill looks like, including the unusual-speed-range warning.
+Press **Try demo**. A simulated treadmill behaves like the real one, including the countdown. The *Simulate* buttons at the top:
+
+- **link loss** shows what happens when Bluetooth drops mid-walk.
+- **km/h treadmill** shows what a non-L400 treadmill looks like, including the unusual-speed-range warning.
+- **pause ignored** switches to a treadmill that doesn't pause, so you can see PAUSE stop the belt instead, and RESUME carry on the same walk.
 
 ## Troubleshooting
 
