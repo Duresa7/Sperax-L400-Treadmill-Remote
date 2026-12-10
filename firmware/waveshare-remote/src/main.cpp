@@ -165,7 +165,10 @@ class ScanCB : public NimBLEScanCallbacks {
     if (name.rfind(NAME_PREFIX, 0) != 0) return;
     scanAddr = d->getAddress();
     size_t i = 0;
-    for (; i < name.size() && i < sizeof scanName - 1; i++) scanName[i] = isprint((uint8_t)name[i]) ? name[i] : '?';
+    for (; i < name.size() && i < sizeof scanName - 1; i++) {
+      char ch = name[i];
+      scanName[i] = ch >= 0x20 && ch < 0x7F ? ch : '?';  // printable ASCII only, for the log
+    }
     scanName[i] = '\0';
     scanHit.store(true, std::memory_order_release);
   }
