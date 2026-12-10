@@ -420,8 +420,10 @@ export class SimTreadmill {
   }
 
   later(ms, fn) { this.timers.setTimeout(fn, ms); }
+  // Replies and statuses share one delay, so they arrive in the order the treadmill made them, as they
+  // do over Bluetooth. (A status scheduled later used to be able to overtake a reply.)
   reply(op, r) { this.later(40, () => this.onCp(Uint8Array.of(0x80, op, r))); }
-  status(...b) { this.later(80, () => this.onStatus(Uint8Array.from(b))); }
+  status(...b) { this.later(40, () => this.onStatus(Uint8Array.from(b))); }
 
   write(bytes) {
     const d = u8(bytes);
