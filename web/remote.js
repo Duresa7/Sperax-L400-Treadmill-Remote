@@ -27,6 +27,7 @@ const recorder = new WalkRecorder({
 function recordWalk() {
   if (!mode || !remote) return;
   if (!recorder.open) walkMode = mode;
+  recorder.unit = remote.speedRange.unit === 'km/h' ? 'km' : 'mi';   // record in the treadmill's own unit
   recorder.observe(remote);
 }
 // Hidden pages may never come back (closed tab, killed app): save the open walk now, keep it open.
