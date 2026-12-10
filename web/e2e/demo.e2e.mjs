@@ -63,14 +63,25 @@ const base = `http://127.0.0.1:${server.address().port}`;
 const profile = mkdtempSync(join(tmpdir(), 'l400-e2e-'));
 const port = 9400 + Math.floor(Math.random() * 400);
 const browser = spawn(findBrowser(), ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`,
-  `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: 'ignore' });
+  `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+// Keep the end of the browser's stderr, so a browser that never opens DevTools says why.
+let browserLog = '';
+browser.stderr.on('data', d => { browserLog = (browserLog + d).slice(-4000); });
+let browserExit = null;
+browser.on('exit', (code, signal) => { browserExit = signal ?? code; });
 
 const errors = [];
 let ws;
 try {
   let targets;
-  for (let i = 0; i < 100 && !targets; i++) {
-    try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(100); }
+  // A cold CI runner can take well over 10 s to start Chrome, so allow 60 s, and stop early if it exits.
+  const deadline = Date.now() + 60000;
+  while (!targets && browserExit === null && Date.now() < deadline) {
+    try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(200); }
+  }
+  if (!targets) {
+    throw new Error(`the browser didn't open DevTools on port ${port}` +
+      (browserExit === null ? ' within 60 s' : ` (it exited: ${browserExit})`) + `\n--- browser stderr ---\n${browserLog}`);
   }
   ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => ws.addEventListener('open', r));
