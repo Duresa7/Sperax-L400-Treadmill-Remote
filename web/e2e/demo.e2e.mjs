@@ -117,6 +117,7 @@ try {
   const history = async () => JSON.parse(await evaluate(`JSON.stringify({
     count: document.querySelectorAll('#historyList li').length,
     first: document.querySelector('#historyList li')?.textContent ?? '',
+    durations: [...document.querySelectorAll('#historyList li')].map(li => li.textContent.split(' · ')[1]),
     note: document.getElementById('historyNote').textContent,
     csvDisabled: document.getElementById('historyCsv').disabled,
     saved: (() => { try { return localStorage.getItem('l400.history.v1'); } catch { return 'blocked'; } })() })`));
@@ -152,6 +153,7 @@ try {
   const unitPressed = () => evaluate(`document.querySelector('.units [aria-pressed=true]').dataset.unit`);
   const forgetUnitChoice = () => evaluate(`(() => { const s = JSON.parse(localStorage.getItem('l400.settings.v1') || '{}'); delete s.units;
     localStorage.setItem('l400.settings.v1', JSON.stringify(s)); })()`);
+  const secs = t => { const [m, sec] = t.split(':').map(Number); return m * 60 + sec; };   // "12:34" -> 754
   // Phone size on or off. Headless Chrome marks the page hidden when the device metrics change, and then
   // throttles its timers to about once a second, which would slow the remote and the simulator to a crawl.
   // Bringing it to the front makes it visible again.
@@ -384,6 +386,69 @@ try {
   assert.equal(tm.on, false);
   assert.equal(tm.banner, false);
   assert.match(tm.note, /The walk timer stopped the belt at \d+:\d\d\./);
+  await tap('#disconnect');
+
+  // ---- PAUSE / RESUME (demo clock 10x): a treadmill that pauses, then one that ignores PAUSE. Each walk is one record. ----
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo&fast` : `${base}/remote.html?demo&fast` });
+  await waitFor('pause demo connected', s => s.status === 'Demo · Connected', 5000);
+  const stopP = await stopClear('pause demo connected');
+  assert.equal(await evaluate(`document.getElementById('demoPause').textContent`), 'pause ignored', 'the demo starts with a treadmill that pauses');
+  await tap('#start');
+  let ps = await waitFor('running', s => s.running && s.speed > 0, 12000);
+  assert.equal(ps.button, 'PAUSE', 'START becomes PAUSE while the belt runs');
+  await stopClear('START shows PAUSE', stopP);
+  await tap('#start');                                           // PAUSE
+  ps = await waitFor('paused', s => s.paused, 3000);
+  assert.equal(ps.button, 'RESUME');
+  assert.equal(ps.status, 'Demo · Connected - paused');
+  ps = await waitFor('belt stopped while paused', s => s.speed === 0, 6000);
+  const pausedAt = secs(ps.time);
+  await sleep(1500);
+  assert.equal(secs((await ui()).time), pausedAt, 'belt time stops while paused');
+  assert.equal((await history()).count, 0, 'the walk stays open while paused');
+  await stopClear('paused', stopP);
+  await phoneSize(true);
+  await stopClear('phone width, paused');
+  await phoneSize(false);
+  await tap('#start');                                           // RESUME
+  ps = await waitFor('resumed', s => s.running && s.speed > 0 && s.button === 'PAUSE', 12000);
+  assert.ok(secs(ps.time) >= pausedAt, `time carries on after RESUME: ${pausedAt} -> ${ps.time}`);
+  await waitFor('time counting again', s => secs(s.time) > pausedAt + 5, 5000);
+  await tap('#stop');
+  await waitFor('stopped', s => !s.running && !s.paused, 4000);
+  let ph = await waitFor('one record for the paused walk', x => x.count === 1, 3000, history);
+  assert.ok(secs(ph.durations[0]) > pausedAt, `the paused walk's record covers all of it (paused at ${pausedAt} s): ${ph.first}`);
+
+  // A treadmill that says "ok" to PAUSE but keeps going: after 3 s the remote sends STOP and keeps the walk open.
+  await tap('#demoPause');
+  await sleep(600);                                              // the demo restarts and connects after 300 ms
+  await waitFor('ignoring demo connected', s => s.status === 'Demo · Connected', 5000);
+  assert.equal(await evaluate(`document.getElementById('demoPause').textContent`), 'pause supported');
+  await tap('#start');
+  await waitFor('running', s => s.running && s.speed > 0, 12000);
+  await tap('#start');                                           // PAUSE
+  ps = await waitFor('waiting for the belt to slow', s => s.button === 'PAUSING…', 1000);
+  assert.ok(ps.running, 'still counts as running: the belt is moving');
+  await stopClear('pausing', stopP);
+  await sleep(1500);
+  assert.equal((await ui()).paused, false, 'not paused before the 3 s are up');
+  ps = await waitFor('fell back to STOP, walk kept', s => s.paused && s.button === 'RESUME', 4000);
+  ps = await waitFor('belt stopped by the fallback', s => s.speed === 0, 6000);
+  const fallbackAt = secs(ps.time);
+  assert.equal((await history()).count, 1, 'the walk stays open after the fallback STOP');
+  await tap('#start');                                           // RESUME: START again, the treadmill counts from 0
+  await waitFor('resumed after the fallback', s => s.running && s.speed > 0, 12000);
+  await waitFor('time carries on from before', s => secs(s.time) > fallbackAt + 5, 5000);
+  const before = Date.now();
+  await tap('#start');                                           // PAUSE again: remembered, so STOP at once
+  await waitFor('paused at once the second time', s => s.paused, 1500);
+  assert.ok(Date.now() - before < 1500);
+  await tap('#stop');
+  await waitFor('stopped', s => !s.running && !s.paused, 6000);
+  ph = await waitFor('one more record', x => x.count === 2, 3000, history);
+  // (At 10x the belt time runs ahead of the clock, so this walk may be dated before the first one: look at both.)
+  assert.ok(ph.durations.some(d => secs(d) > fallbackAt), `the fallback walk's record covers all of it (stopped at ${fallbackAt} s): ${ph.durations}`);
+  await stopClear('after the pause tests', stopP);
   await tap('#disconnect');
 
   // A treadmill reporting 1.0-6.0: km/h, a visible warning, and + stops at 6.0.
