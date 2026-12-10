@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
+import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -70,6 +70,43 @@ test('formatting', () => {
   assert.equal(fmtKm(1609), '1.60');
   assert.equal(fmtDistance(1609, 'mph'), '1.00 mi');
   assert.equal(fmtDistance(2500, 'km/h'), '2.50 km');
+});
+
+test('speeds convert between mph and km/h', () => {
+  assert.equal(speedIn(150, 'mph'), 1.5);
+  assert.equal(speedIn(150, 'mph', 'km/h').toFixed(3), '2.414');
+  assert.equal(speedIn(600, 'km/h', 'mph').toFixed(3), '3.728');
+  assert.equal(rawFrom(1.5, 'mph'), 150);
+  assert.equal(rawFrom(1.5, 'mph', 'km/h'), 241);
+  assert.equal(rawFrom(4.0, 'km/h', 'mph'), 249);
+  assert.equal(fmtSpeed(65, 'mph'), '0.6', 'in its own unit a speed is cut to 0.1, like fmtMph');
+  assert.equal(fmtSpeed(60, 'mph', 'km/h'), '1.0', 'converted speeds are rounded');
+  assert.equal(fmtSpeed(380, 'mph', 'km/h'), '6.1');
+  assert.equal(fmtSpeed(100, 'km/h', 'mph'), '0.6');
+});
+
+test('snapRaw puts a speed on the treadmill step grid, inside its range', () => {
+  assert.equal(snapRaw(241, { min: 100, max: 600, step: 10 }), 240);
+  assert.equal(snapRaw(246, { min: 100, max: 600, step: 10 }), 250);
+  assert.equal(snapRaw(241, { min: 100, max: 1600, step: 50 }), 250);
+  assert.equal(snapRaw(20), 60);
+  assert.equal(snapRaw(500), 380);
+  assert.equal(snapRaw(147), 150);
+});
+
+test('setTarget clamps, and sends only while the belt moves', async () => {
+  const { r, sent, advance } = harness();
+  assert.equal(r.setTarget(250), true, 'offline: sets the target for START');
+  assert.equal(r.target, 250);
+  assert.equal(r.setTarget(250), false, 'no change');
+  r.setTarget(9999);
+  assert.equal(r.target, RAW_MAX);
+  await r.onConnected(false);
+  r.onData(bytes('86 04 64 00'));            // running at 1.0
+  r.setTarget(10);
+  assert.equal(r.target, 60, 'clamped to the minimum');
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['SPEED 0.6']);
 });
 
 test('START only counts as running once the treadmill confirms it', async () => {

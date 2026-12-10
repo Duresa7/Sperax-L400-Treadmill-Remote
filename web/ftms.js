@@ -27,7 +27,18 @@ export const cmd = {
 };
 
 export const clampRaw = (raw, range = DEFAULT_RANGE) => Math.min(range.max, Math.max(range.min, raw));
+/** The nearest speed the treadmill takes: on its step grid from the minimum, inside its range. */
+export const snapRaw = (raw, range = DEFAULT_RANGE) => clampRaw(range.min + Math.round((raw - range.min) / range.step) * range.step, range);
+
+// Raw speeds are 0.01 of the treadmill's own unit ('mph' or 'km/h', from describeSpeedRange()).
+export const KM_PER_MI = 1.609344;
+/** A raw speed in `from` units as a number in `to` units: speedIn(150, 'mph', 'km/h') = 2.414. */
+export const speedIn = (raw, from, to = from) => (raw / 100) * (from === to ? 1 : from === 'mph' ? KM_PER_MI : 1 / KM_PER_MI);
+/** A speed in `unit` as a raw speed in `native` units, not clamped: rawFrom(1.5, 'mph', 'km/h') = 241. */
+export const rawFrom = (value, unit, native = unit) => Math.round(speedIn(value * 100, unit, native) * 100);
 export const fmtMph = raw => `${Math.floor(raw / 100)}.${Math.floor((raw % 100) / 10)}`;
+/** "2.4": a raw speed in `from` units shown in `to` units. Unconverted it's cut to 0.1 like fmtMph; converted it's rounded. */
+export const fmtSpeed = (raw, from, to = from) => (from === to ? fmtMph(raw) : speedIn(raw, from, to).toFixed(1));
 export const fmtTime = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 export const fmtMiles = m => { const h = Math.floor(m * 100 / 1609); return `${Math.floor(h / 100)}.${String(h % 100).padStart(2, '0')}`; };
 export const fmtKm = m => { const h = Math.floor(m / 10); return `${Math.floor(h / 100)}.${String(h % 100).padStart(2, '0')}`; };
@@ -191,15 +202,22 @@ export class Remote {
     return this.write(cmd.stop(), 'STOP');
   }
 
-  /** +1 / -1 step. Works offline too (sets the preset). */
-  adjust(dir) {
-    const t = this.clamp(this.target + dir * this.speedRange.step);
-    if (t === this.target) return;  // already at the limit: nothing to send
+  /**
+   * Set the target (raw, the treadmill's unit), clamped to its range. Works offline too: a target set
+   * before START is sent once the belt moves. Returns false if nothing changed.
+   */
+  setTarget(raw) {
+    const t = this.clamp(raw);
+    if (t === this.target) return false;   // already there (or at the limit): nothing to send
     this.target = t;
     this.lastUser = this.now();
     if (this.running && this.speedRaw >= this.speedRange.min) this.dirty = true;   // belt moving: send
     else if (this.running) this.applyOnRun = true;                      // countdown: apply once it moves
+    return true;
   }
+
+  /** +1 / -1 step. */
+  adjust(dir) { return this.setTarget(this.target + dir * this.speedRange.step); }
 
   async tick() {
     if (!this.connected) return;
