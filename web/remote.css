@@ -14,6 +14,9 @@ body { background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -app
 header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
 header h1 { font-size: 20px; margin: 0; }
 #status { font-weight: 600; color: var(--warn); }
+/* Desktop: the status takes a fixed share of the header row and is cut short rather than wrapping,
+so a longer status ("… - paused") never makes the header taller and pushes STOP down. */
+@media (min-width: 761px) { #status { flex: 1 0 14em; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
 #status.ok { color: var(--ok); } #status.bad { color: var(--stop); }
 .spacer { flex: 1; }
 .hbtn { font: inherit; font-weight: 600; padding: 9px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); cursor: pointer; }
@@ -33,9 +36,11 @@ main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); ga
 .big:active { filter: brightness(.82); }
 .big:disabled { opacity: .35; cursor: not-allowed; }
 .step { background: var(--step); font-size: 44px; height: 110px; }
-.controls { display: grid; grid-template-rows: auto 1fr; gap: 16px; }
+.controls { display: grid; grid-template-rows: auto auto; gap: 16px; align-self: start; }
 #start { background: var(--go); font-size: 40px; height: 130px; }
-#stop { background: var(--stop); font-size: 56px; min-height: 260px; }
+/* STOP has a fixed size and sits at the top of its column: nothing in the readout card (presets, timer,
+calories) can resize or move it. */
+#stop { background: var(--stop); font-size: 56px; height: 340px; }
 #lost { position: absolute; inset: 0; background: var(--lost); color: #fff; padding: 28px; display: none; }
 #lost.on { display: block; }
 #lost h2 { font-size: 40px; margin: 0 0 12px; }
@@ -65,8 +70,11 @@ so opening it never pushes STOP out of reach. */
 .history { width: calc(100% - 32px); margin-bottom: 16px; }
   header { padding: 12px 16px; }
   main { grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 16px; }
-  .controls { grid-template-rows: auto auto; }
-  #stop { min-height: 140px; position: sticky; bottom: 12px; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  .controls { grid-template-rows: auto; }
+  /* Phone: STOP is pinned to the bottom of the screen, above everything, wherever the page is scrolled.
+  The body leaves room below the last panel so nothing stays hidden under it. */
+  #stop { position: fixed; left: 16px; right: 16px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 140px; z-index: 10; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+  body { padding-bottom: calc(168px + env(safe-area-inset-bottom, 0px)); }
   #start { height: 96px; }
   .step { height: 90px; }
   .stat { font-size: 30px; }
