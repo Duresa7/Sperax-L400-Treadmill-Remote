@@ -9,7 +9,7 @@ Layout inside the zip (see web/HEADERS.md for how to host it):
     HEADERS.md       headers and rules for the hosting site
     l400/            static files to upload to the sub-path
       index.html     the remote (web/remote.html)
-      remote.css, remote.js, ftms.js, history.js, icon.svg
+      remote.css, remote.js, ftms.js, history.js, settings.js, icon.svg
 
 The firmware installer and the board-settings page stay in L400-Remote.zip only.
 """
@@ -31,6 +31,7 @@ FILES = {
     "remote.js": "remote.js",
     "ftms.js": "ftms.js",
     "history.js": "history.js",
+    "settings.js": "settings.js",
     "icon.svg": "icon.svg",
 }
 

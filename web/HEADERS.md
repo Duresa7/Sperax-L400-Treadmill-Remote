@@ -11,6 +11,7 @@ L400-Remote-web/
     remote.js
     ftms.js
     history.js
+    settings.js
     icon.svg
 ```
 
