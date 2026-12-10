@@ -1,0 +1,6 @@
+# The versions OpenTouchDeck's firmware is built with (commit 082fa040, firmware/dependencies.lock).
+dependencies:
+  idf: ">=6.1.0"
+  lvgl/lvgl: "9.6.0~1"
+  espressif/esp_lvgl_adapter: "0.7.3"
+  espressif/esp_lcd_touch_gt911: "1.2.1"

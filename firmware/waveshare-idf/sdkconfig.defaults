@@ -1,0 +1,71 @@
+# Defaults for the Waveshare ESP32-S3-Touch-LCD-5B (N16R8: 16 MB flash, 8 MB octal PSRAM).
+# Applied when sdkconfig is first generated; delete sdkconfig (it is git-ignored) to regenerate it from this file.
+# The PSRAM, cache, display and LVGL lines are OpenTouchDeck's firmware/sdkconfig.defaults (commit 082fa040,
+# Apache License 2.0, see LICENSE-OpenTouchDeck), which were measured on this board.
+
+CONFIG_IDF_TARGET="esp32s3"
+
+# 16 MB flash in QIO at 80 MHz, like the Arduino build's board file.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# The serial port is the native USB-Serial/JTAG, as in the Arduino build (USB CDC on boot). Lines end in a bare LF,
+# like the Arduino build's Serial.printf, and no byte of the hello reply gets an extra CR.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_LIBC_STDOUT_LINE_ENDING_LF=y
+# ESP-IDF itself prints only warnings and errors, like the Arduino build's CORE_DEBUG_LEVEL=1. The remote prints its
+# own lines with printf.
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+
+# app_main, and with it the panel's bounce-buffer interrupt and the LVGL task, runs on core 1. The Bluetooth
+# controller and the NimBLE host stay on core 0.
+CONFIG_ESP_MAIN_TASK_AFFINITY_CPU1=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
+# 8 MB octal PSRAM, needed for the 1024x600 RGB display frame buffers. The LVGL task's stack lives there too.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_SPIRAM_MEMTEST=n
+CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
+CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
+
+# RGB panel settings from Espressif's LCD FAQ and Waveshare's demo. The bounce buffer copy runs in an interrupt, so it
+# needs a 64-byte data cache line and must not read flash. XIP from PSRAM keeps code and read-only data off the flash
+# bus, so a flash write cannot desync the panel.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+
+# LVGL 9 through esp_lvgl_adapter.
+CONFIG_LV_OS_FREERTOS=y
+CONFIG_LV_USE_CLIB_MALLOC=y
+CONFIG_LV_USE_CLIB_STRING=y
+CONFIG_LV_USE_CLIB_SPRINTF=y
+CONFIG_LV_COLOR_DEPTH_16=y
+CONFIG_LV_DEF_REFR_PERIOD=15
+CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT=1
+# The Montserrat sizes the main screen uses, as in the Arduino build.
+CONFIG_LV_FONT_MONTSERRAT_14=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_24=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_32=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+
+# Bluetooth LE through NimBLE, as a central only, with one connection: the treadmill.
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+CONFIG_BT_NIMBLE_LOG_LEVEL_WARNING=y

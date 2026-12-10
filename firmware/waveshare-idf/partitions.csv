@@ -1,0 +1,5 @@
+# One factory app at 0x10000, where the Arduino builds put theirs too. NVS holds the PHY calibration.
+# Name,   Type, SubType, Offset,  Size
+nvs,      data, nvs,     0x9000,  0x6000
+phy_init, data, phy,     0xf000,  0x1000
+factory,  app,  factory, 0x10000, 0x400000
