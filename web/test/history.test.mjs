@@ -58,17 +58,29 @@ test('CSV has a header row and one row per walk, oldest first', () => {
   const early = makeRecord({ startedAt: T0, endedAt: T0 + 60e3, durationS: 60, distanceM: 40, id: 'a', programId: 'p1' });
   const lines = toCsv([late, early]).split('\r\n');
   assert.equal(lines[0], CSV_COLUMNS.join(','));
-  assert.equal(lines[1], 'a,1,2026-12-09T07:30:00.000Z,2026-12-09T07:31:00.000Z,60,0.025,1.49,mi,browser,p1');
-  assert.equal(lines[2], 'b,1,2026-12-10T07:30:00.000Z,2026-12-10T07:31:00.000Z,60,0.019,1.12,mi,browser,');
+  assert.equal(lines[1], 'a,1,2026-12-09T07:30:00.000Z,2026-12-09T07:31:00.000Z,60,0.025,1.49,mi,browser,p1,');
+  assert.equal(lines[2], 'b,1,2026-12-10T07:30:00.000Z,2026-12-10T07:31:00.000Z,60,0.019,1.12,mi,browser,,');
   assert.equal(lines[3], '');   // ends with a newline
   assert.equal(toCsv([]), `${CSV_COLUMNS.join(',')}\r\n`);
 });
 
+test('a calorie estimate is kept, rounded, only when there is one', () => {
+  const plain = makeRecord({ startedAt: T0, endedAt: T0 + 60e3, durationS: 60, distanceM: 40, id: 'a' });
+  assert.equal(Object.hasOwn(plain, 'calories'), false);
+  const kcal = makeRecord({ startedAt: T0, endedAt: T0 + 60e3, durationS: 60, distanceM: 40, id: 'a', calories: 121.24 });
+  assert.equal(kcal.calories, 121);
+  assert.equal(Object.hasOwn(makeRecord({ startedAt: T0, endedAt: T0, durationS: 0, distanceM: 0, calories: NaN }), 'calories'), false);
+  assert.ok(isRecord(kcal));
+  assert.equal(isRecord({ ...kcal, calories: 'lots' }), false);
+  assert.equal(toCsv([kcal]).split('\r\n')[1].split(',').at(-1), '121');
+  assert.equal(CSV_COLUMNS.at(-1), 'calories');
+});
+
 test('CSV quotes commas and quotes, and defuses spreadsheet formulas', () => {
   const r = makeRecord({ startedAt: T0, endedAt: T0, durationS: 1, distanceM: 1, id: 'x', programId: 'say "hi", ok' });
-  assert.ok(toCsv([r]).includes(',"say ""hi"", ok"\r\n'));
+  assert.ok(toCsv([r]).includes(',"say ""hi"", ok",\r\n'));
   const f = makeRecord({ startedAt: T0, endedAt: T0, durationS: 1, distanceM: 1, id: 'y', programId: '=HYPERLINK("x")' });
-  assert.ok(toCsv([f]).includes(`,"'=HYPERLINK(""x"")"\r\n`));
+  assert.ok(toCsv([f]).includes(`,"'=HYPERLINK(""x"")",\r\n`));
 });
 
 const walk = (i, extra = {}) => makeRecord({ startedAt: T0 + i * 3600e3, endedAt: T0 + i * 3600e3 + 60e3, durationS: 60, distanceM: 50, id: `w${i}`, ...extra });
@@ -214,6 +226,23 @@ test('a paused walk stays one record, adding up counters that restart', () => {
 });
 const round3 = x => Math.round(x * 1000) / 1000;
 
+test('with a weight set, saved walks carry a calorie estimate', () => {
+  const { rec, saved, advance } = recorder();
+  rec.kg = 70;
+  rec.observe({ ...IDLE, running: true });
+  advance(1800e3);
+  rec.observe({ connected: true, running: true, distanceM: 2414.016, elapsedS: 1800 });   // 1.5 mi in 30 min
+  rec.observe({ connected: true, running: false, distanceM: 2414.016, elapsedS: 1800 });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].calories, 121);
+  rec.kg = null;
+  rec.observe({ ...IDLE, running: true });
+  advance(60e3);
+  rec.observe({ connected: true, running: true, distanceM: 50, elapsedS: 60 });
+  rec.observe({ connected: true, running: false, distanceM: 50, elapsedS: 60 });
+  assert.equal(Object.hasOwn(saved[1], 'calories'), false, 'calories off: no estimate');
+});
+
 test('checkpoint saves without closing; finish closes', () => {
   const { rec, saved, advance } = recorder();
   assert.equal(rec.finish(), null);
@@ -293,4 +322,5 @@ test('a walk is listed in its own unit, or converted to the one shown', () => {
   assert.match(walkLine(mi, 'km', 'en-GB'), / · 30:00 · 1\.61 km · 3\.2 km\/h$/);
   assert.match(walkLine(km, 'mi', 'en-GB'), / · 1:00:00 · 3\.11 mi · 3\.1 mph$/);
   assert.match(walkLine(km, 'furlong', 'en-GB'), / · 5\.00 km · 5\.0 km\/h$/, 'an unknown unit keeps the walk\'s own');
+  assert.match(walkLine({ ...mi, calories: 121 }, 'mi', 'en-GB'), / · 2\.0 mph · 121 kcal \(estimate\)$/);
 });
