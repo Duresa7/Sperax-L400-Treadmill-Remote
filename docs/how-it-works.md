@@ -57,9 +57,14 @@ Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
 
   Distance goals are estimated at the current speed. Phases never go back. A pause holds the timer, and a walk that ends any other way (STOP, link loss) turns it off.
 
+## Keyboard and units (browser remote)
+
+- **Keys:** a capture listener on `window` handles them before any control. Space and Esc always STOP (keydown and keyup are both cancelled, so a focused button is never "clicked"). ↑ / ↓ step the target, except in an `input`, `select` or `textarea`, which keep them. **S** starts the belt. The first S of a visit only shows a prompt over the presets, and a second S within 10 s (or its Start button) starts. After that, S starts at once until the page is reloaded. Ctrl/Cmd/Alt+S, key repeat and S typed in a field are ignored.
+- **Units:** the treadmill keeps its own unit and steps. Only the display converts (`fmtSpeed()`, `fmtDistance()`): speed, target, presets, distance, the timer's distance unit and the Past walks list. The choice is saved as the `units` setting. Until it's set, the treadmill's own unit is shown. Speeds in their own unit are cut to 0.1 like the firmware. Converted ones are rounded.
+
 ## Settings (browser remote)
 
-[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets` and `timer` (the last timer set). Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
+[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets`, `timer` (the last timer set) and `units`. Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
 
 ## Walk history (browser remote)
 
@@ -107,7 +112,7 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it, except `web/HEADERS.md`, which ships in the web bundle. Tags always run. To run it by hand: Actions → CI → Run workflow.
 
-1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP, presets, the walk timer, walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, the keyboard (real key presses with focus on other controls), presets, the units toggle, the walk timer, walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
 2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer. The Waveshare job also builds the measurement build (`waveshare-5b-measure`, [firmware-measurements.md](firmware-measurements.md)) and keeps it as the `measure-waveshare-5b` artifact.
 4. **ESP-IDF prototype:** host tests for its remote logic and serial link with sanitizers, cppcheck, then the normal and measurement builds in the `espressif/idf:v6.1` container, packaged as the `prototype-waveshare-idf` artifact. The prototype and measurement images stay out of the bundle and releases.
