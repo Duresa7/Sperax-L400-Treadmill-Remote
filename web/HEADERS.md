@@ -12,6 +12,7 @@ L400-Remote-web/
     ftms.js
     history.js
     settings.js
+    walk.js
     icon.svg
 ```
 
