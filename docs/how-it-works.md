@@ -28,6 +28,23 @@ The same state machine runs in the two firmwares (`firmware/*/src/main.cpp`) and
 - The treadmill's own target (status `05`) is adopted only when we're not mid-change.
 - **Link lost while running:** show a warning, keep reconnecting, send STOP on reconnect.
 
+## Firmware: scanning, serial port and USB identity
+
+Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
+
+- **Scanning runs in the background.** NimBLE scans in its own task in 1.5 s windows (active scan, nothing stored). The result callback notes the first `SPERAX_L400_` name, and `loop()` stops the scan and connects at once, so the screen, buttons, LED and serial port never wait on a scan. Connecting and reading the treadmill's state still run in `loop()` (5 s connect timeout). A Waveshare STOP touched during it is sent as soon as the link is up; a Freenove STOP button still held then counts. There is no startup delay.
+- **Serial commands** (115200): `g` start, `s` stop, `+` and `-`. Everything waiting is read every loop. While searching, the Freenove drops them and the Waveshare uses `+`/`-` for the target, so a `g` typed then never starts the belt on connect.
+- **Identity line:** `L400-REMOTE <version> <board>`, e.g. `L400-REMOTE 0.2.0 waveshare-5b` or `L400-REMOTE 0.2.0 freenove-wrover`. It's printed at boot, and again when the line `id` arrives. Match `L400-REMOTE ` at the start of a line. Send `\nid\n` to be sure the line is on its own. `<version>` comes from [firmware/version.py](../firmware/version.py): a `v*` tag build in CI uses the tag without the `v`, other builds use `git describe --tags --always --dirty`, and a build without git says `dev`.
+- **OpenTouchDeck probe:** [OpenTouchDeck](https://github.com/Duresa7/OpenTouchDeck) sends its link-v1 `hello` frame to every Espressif USB port, and the Waveshare 5B is one of its boards. The frame is SLIP (`C0 … C0`, `DB DC`/`DB DD` escapes) around `ver 1, type 1, seq, flags 0, u16le len, {"m":"hello"}, CRC-16/CCITT-FALSE`. The firmware answers on the same `seq` with flags 1 and this payload:
+
+  ```json
+  {"m":"hello","ok":true,"product":"l400-remote","proto":1,"version":"0.2.0","board":"waveshare-5b",
+   "elf_sha256":"<64 hex>","running":"app0","sinks":[],"recovery":false,"layout":"none"}
+  ```
+
+  `product`, `version` and `board` identify the remote. The other fields are there because OpenTouchDeck's hello parser needs them: with them, even released versions parse the reply and report the board as other firmware with product `l400-remote`. [OpenTouchDeck#513](https://github.com/Duresa7/OpenTouchDeck/issues/513) changes what OpenTouchDeck then offers. `elf_sha256` and `running` describe the running build; `sinks`, `recovery` and `layout` are fixed. Other frames get no reply.
+- **Binary never reaches the commands.** Nobody types `0xC0`, so after one, every byte is frame data until the line has been quiet for 500 ms. That includes bytes an OpenTouchDeck deck would read as text. A probe, or any other program's framing, can't send `g` or `s`.
+
 ## Walk history (browser remote)
 
 [web/history.js](../web/history.js) records one entry per walk and keeps it on the device only. It makes no network calls.
@@ -47,6 +64,7 @@ The same state machine runs in the two firmwares (`firmware/*/src/main.cpp`) and
 | `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
 | `firmware/waveshare-remote/` | Waveshare ESP32-S3-Touch-LCD-5B (LVGL + ESP32_Display_Panel + NimBLE) |
 | `firmware/esp32-remote/` | Freenove ESP32-WROVER button + LCD1602 remote (NimBLE) |
+| `firmware/version.py` | PlatformIO script both firmwares share: sets `L400_VERSION` for the identity line |
 | `tools/ftms_ctl.py` | Command-line remote (Python + bleak) |
 | `tools/recon_ble.py` | Read-only scanner / GATT dumper used for the original research |
 | `tools/build_web_firmware.py` | Merges a PlatformIO build into one image + manifest for the browser installer |
