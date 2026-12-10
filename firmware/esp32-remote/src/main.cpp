@@ -312,6 +312,28 @@ static void adjustSpeed(int dir) {
   else if (running) applyTargetOnRun = true;
 }
 
+// ---------------- Serial commands ----------------
+// Everything waiting on the serial port is read every loop, also while searching.
+// One-letter commands: g=start  s=stop  +  -   (acted on only while connected)
+struct SerialCmds {
+  bool stop = false, start = false;
+  int steps = 0;
+};
+static void textByte(uint8_t c, SerialCmds &cmd) {
+  switch (c) {
+    case 's': cmd.stop = true; break;
+    case 'g': cmd.start = true; break;
+    case '+': cmd.steps++; break;
+    case '-': cmd.steps--; break;
+    default: break;
+  }
+}
+static SerialCmds pollSerial() {
+  SerialCmds cmd;
+  for (int budget = 256; budget > 0 && Serial.available() > 0; budget--) textByte((uint8_t)Serial.read(), cmd);
+  return cmd;
+}
+
 // ---------------- LCD ----------------
 #if USE_LCD
 static LiquidCrystal_I2C *lcd = nullptr;
@@ -388,6 +410,9 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  // Read the port even while searching. Commands typed then are dropped, not saved up for later:
+  // a queued 'g' must not start the belt the moment the treadmill connects.
+  SerialCmds serialCmd = pollSerial();
 
   if (!connected) {
     digitalWrite(PIN_LED, (now / 150) % 2);  // fast blink = searching
@@ -403,21 +428,22 @@ void loop() {
   digitalWrite(PIN_LED, running ? (now / 600) % 2 : HIGH);  // solid = ready, slow blink = running
 
   // Inputs: dedicated STOP first, always.
-  int serialCmd = Serial.available() ? Serial.read() : -1;
-  bool stopPressed = btnStop.update(now) || serialCmd == 's';
+  bool stopPressed = btnStop.update(now) || serialCmd.stop;
   bool togglePressed = btnStartStop.update(now);
-  bool plus = btnPlus.update(now) || serialCmd == '+';
-  bool minus = btnMinus.update(now) || serialCmd == '-';
+  bool plus = btnPlus.update(now);
+  bool minus = btnMinus.update(now);
 
   if (stopPressed) {
     cmdStop();
   } else if (togglePressed) {
     if (running) cmdStop(); else cmdStart();
-  } else if (serialCmd == 'g') {
+  } else if (serialCmd.start) {
     cmdStart();
   } else {
     if (plus) adjustSpeed(+1);
     if (minus) adjustSpeed(-1);
+    for (; serialCmd.steps > 0; serialCmd.steps--) adjustSpeed(+1);
+    for (; serialCmd.steps < 0; serialCmd.steps++) adjustSpeed(-1);
   }
 
   // Adopt the treadmill's own target (e.g. changed from the app), but never while
