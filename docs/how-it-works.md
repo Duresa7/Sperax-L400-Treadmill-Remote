@@ -64,10 +64,12 @@ Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
 | `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
 | `firmware/waveshare-remote/` | Waveshare ESP32-S3-Touch-LCD-5B (LVGL + ESP32_Display_Panel + NimBLE) |
 | `firmware/esp32-remote/` | Freenove ESP32-WROVER button + LCD1602 remote (NimBLE) |
+| `firmware/waveshare-idf/` | Prototype of the Waveshare remote on ESP-IDF 6.1 + LVGL 9 + NimBLE, with OpenTouchDeck's board code ([issue #11](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/11), [README](../firmware/waveshare-idf/README.md)). Not shipped |
 | `firmware/version.py` | PlatformIO script both firmwares share: sets `L400_VERSION` for the identity line |
 | `tools/ftms_ctl.py` | Command-line remote (Python + bleak) |
 | `tools/recon_ble.py` | Read-only scanner / GATT dumper used for the original research |
-| `tools/build_web_firmware.py` | Merges a PlatformIO build into one image + manifest for the browser installer |
+| `tools/build_web_firmware.py` | Merges a PlatformIO or ESP-IDF build into one image + manifest for the browser installer |
+| `tools/measure_summary.py` | Compares the Waveshare measurement logs ([firmware-measurements.md](firmware-measurements.md)) |
 | `tools/package_release.py` | Builds `L400-Remote.zip` (pages + launchers + firmware) for releases |
 | `launcher/` | Double-click launchers that serve the pages on `localhost` (Windows: PowerShell, Mac/Linux: Python 3) |
 | `recon/` | Captured advertisements, GATT dump and the first start/stop log |
@@ -81,6 +83,8 @@ ruff check .; pytest                                # Python tools
 cd firmware\waveshare-remote; pio check; pio run    # firmware (same for esp32-remote)
 ```
 
+The ESP-IDF prototype needs ESP-IDF 6.1: see [its README](../firmware/waveshare-idf/README.md). Its host tests only need a C compiler: `firmware/waveshare-idf/test/run.sh`.
+
 Run the browser remote from the repo: double-click `launcher/Start L400 Remote.cmd` (or `.command`). It serves `web/` on `localhost`, because Web Bluetooth and Web Serial only work on `localhost` or `https`. The install page needs `web/firmware/` (run `tools/build_web_firmware.py` after a firmware build).
 
 ## CI
@@ -89,9 +93,10 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP, walk history (list, CSV, Delete all, STOP not moved), and blocked storage. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
 2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
-3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer.
-4. **Download bundle:** packs the pages, the launchers and both firmware images into `L400-Remote.zip` (`tools/package_release.py`), and the remote alone into `L400-Remote-web.zip` for hosting on a website (`tools/package_web.py`). Both are kept as run artifacts.
-5. **On a `v*` tag:** creates a GitHub Release with both zips and the two `.bin` files attached.
+3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer. The Waveshare job also builds the measurement build (`waveshare-5b-measure`, [firmware-measurements.md](firmware-measurements.md)) and keeps it as the `measure-waveshare-5b` artifact.
+4. **ESP-IDF prototype:** host tests for its remote logic and serial link with sanitizers, cppcheck, then the normal and measurement builds in the `espressif/idf:v6.1` container, packaged as the `prototype-waveshare-idf` artifact. The prototype and measurement images stay out of the bundle and releases.
+5. **Download bundle:** packs the pages, the launchers and both firmware images into `L400-Remote.zip` (`tools/package_release.py`), and the remote alone into `L400-Remote-web.zip` for hosting on a website (`tools/package_web.py`). Both are kept as run artifacts.
+6. **On a `v*` tag:** creates a GitHub Release with both zips and the two `.bin` files attached.
 
 To release: `git tag v0.2.0 && git push origin v0.2.0`. The firmware installer and the board-settings page only run locally from the zip. Only the remote is meant to be hosted online, from `L400-Remote-web.zip`: see [web/HEADERS.md](../web/HEADERS.md).
 
