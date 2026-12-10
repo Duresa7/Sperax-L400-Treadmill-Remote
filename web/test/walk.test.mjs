@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PRESETS, presetValue, readPresets, presetRaw } from '../walk.js';
+import { DEFAULT_PRESETS, presetValue, readPresets, presetRaw, WalkTimer, timerGoal, M_PER, WARN_S, COOLDOWN_S } from '../walk.js';
 import { describeSpeedRange } from '../ftms.js';
 
 const L400 = describeSpeedRange({ min: 60, max: 380, step: 10 });   // 0.6-3.8 mph
@@ -38,4 +38,153 @@ test('presets convert to a km/h treadmill and land on its steps', () => {
   assert.equal(presetRaw(4.0, 'km/h', L400), 250, '4.0 km/h is 2.49 mph: 2.5 on the L400');
   assert.equal(presetRaw(10, 'km/h', KMH), 600);
   assert.equal(presetRaw(2.4, 'mph', describeSpeedRange({ min: 100, max: 1600, step: 50 })), 400, '3.86 km/h on a 0.5 km/h grid');
+});
+
+// ---------------- Walk timer ----------------
+
+// Just what the timer uses of a Remote: the range, the target, setTarget() (clamped) and stop().
+function fakeRemote(range = L400, target = 250) {
+  const r = {
+    speedRange: range, target, stops: 0,
+    setTarget(v) { const t = Math.min(range.max, Math.max(range.min, v)); if (t === r.target) return false; r.target = t; return true; },
+    stop() { r.stops++; return Promise.resolve(true); },
+  };
+  return r;
+}
+const walk = (s, m = 0, extra = {}) => ({ s, m, running: true, paused: false, speedRaw: 250, ...extra });
+function timer() {
+  const calls = { warn: 0, done: 0 };
+  const t = new WalkTimer({ onWarn: () => calls.warn++, onDone: () => calls.done++ });
+  return { t, calls };
+}
+
+test('timer goals: N minutes from 2, or N miles / km from 0.1', () => {
+  assert.equal(WARN_S, 30);
+  assert.equal(COOLDOWN_S, 60);
+  assert.deepEqual(timerGoal('30', 'min'), { kind: 'time', s: 1800 });
+  assert.deepEqual(timerGoal(2, 'min'), { kind: 'time', s: 120 });
+  assert.deepEqual(timerGoal('2.5', 'mi'), { kind: 'distance', m: 2.5 * M_PER.mi });
+  assert.deepEqual(timerGoal('1', 'km'), { kind: 'distance', m: 1000 });
+  for (const [n, u] of [['1', 'min'], ['601', 'min'], ['', 'min'], ['abc', 'mi'], ['0.05', 'km'], ['-1', 'mi'], ['3', 'furlongs']]) {
+    assert.equal(timerGoal(n, u), null, `${n} ${u}`);
+  }
+});
+
+test('a time goal warns 30 s before the cool-down, cools down at the minimum for 60 s, then STOPs', () => {
+  const { t, calls } = timer(), r = fakeRemote();
+  t.set(timerGoal(5, 'min'), walk(100));           // set mid-walk: counts from now, stops at 400 s
+  assert.deepEqual(t.left(walk(100)), { s: 300 });
+  assert.equal(t.update(walk(200), r), 'set');
+  assert.equal(t.secondsLeft(walk(200), r.speedRange), 140, 'until the cool-down');
+  assert.equal(t.update(walk(310), r), 'warning');
+  assert.equal(calls.warn, 1);
+  assert.equal(r.target, 250, 'the warning changes nothing on the belt');
+  assert.equal(t.update(walk(320), r), 'warning');
+  assert.equal(calls.warn, 1, 'warns once');
+  assert.equal(t.update(walk(340), r), 'cooldown');
+  assert.equal(r.target, 60, 'cool-down at the minimum speed');
+  assert.equal(t.secondsLeft(walk(345), r.speedRange), 55, 'until STOP');
+  assert.equal(t.update(walk(399), r), 'cooldown');
+  assert.equal(r.stops, 0);
+  assert.equal(t.update(walk(400), r), 'off');
+  assert.equal(r.stops, 1);
+  assert.equal(calls.done, 1);
+  assert.equal(t.update(walk(410), r), 'off');
+  assert.equal(r.stops, 1, 'STOP is sent once');
+});
+
+test('cancelling or extending during the cool-down puts the speed back', () => {
+  const { t } = timer(), r = fakeRemote();
+  t.set(timerGoal(2, 'min'), walk(0));
+  t.update(walk(70), r);
+  assert.equal(t.state, 'cooldown');
+  assert.equal(r.target, 60);
+  t.cancel(r);
+  assert.equal(r.target, 250);
+  assert.equal(t.state, 'off');
+  assert.equal(t.update(walk(200), r), 'off');
+  assert.equal(r.stops, 0, 'a cancelled timer never stops the belt');
+
+  t.set(timerGoal(2, 'min'), walk(200));          // stops at 320
+  t.update(walk(270), r);
+  assert.equal(t.state, 'cooldown');
+  t.extend(300, r);                               // +5 min: stops at 620
+  assert.equal(r.target, 250);
+  assert.equal(t.state, 'set');
+  assert.deepEqual(t.left(walk(270)), { s: 350 });
+  assert.equal(t.update(walk(300), r), 'set');
+  assert.equal(t.update(walk(531), r), 'warning');
+  assert.equal(t.update(walk(620), r), 'off');
+  assert.equal(r.stops, 1);
+});
+
+test('extending during the warning moves the end and goes back to waiting', () => {
+  const { t, calls } = timer(), r = fakeRemote();
+  t.set(timerGoal(2, 'min'), walk(0));
+  t.update(walk(40), r);
+  assert.equal(t.state, 'warning');
+  t.extend(300, r);
+  assert.equal(t.state, 'set');
+  assert.equal(r.target, 250);
+  assert.equal(t.update(walk(60), r), 'set');
+  assert.equal(t.update(walk(330), r), 'warning');
+  assert.equal(calls.warn, 2, 'warns again before the new end');
+});
+
+test('a timer set before START counts from the start of the next walk', () => {
+  const { t } = timer(), r = fakeRemote();
+  t.set(timerGoal(10, 'min'), walk(999, 999, { running: false }));   // the readout still shows the last walk
+  assert.equal(t.state, 'set');
+  assert.equal(t.left(walk(999)), null);
+  t.extend(300, r);                                                   // +5 min before the walk: 15 min
+  assert.equal(t.update(walk(999, 999, { running: false }), r), 'set');
+  assert.equal(t.update(walk(0), r), 'set');                          // START confirmed
+  assert.deepEqual(t.left(walk(60)), { s: 840 });
+});
+
+test('a walk that ends some other way turns the timer off; a pause keeps it', () => {
+  const { t } = timer(), r = fakeRemote();
+  t.set(timerGoal(5, 'min'), walk(0));
+  assert.equal(t.update(walk(100, 0, { running: false, paused: true }), r), 'set', 'paused: kept');
+  assert.equal(t.update(walk(100), r), 'set');
+  assert.equal(t.update(walk(120, 0, { running: false }), r), 'off', 'STOP pressed: off');
+  assert.equal(r.stops, 0);
+});
+
+test('a big jump straight into the cool-down still warns', () => {
+  const { t, calls } = timer(), r = fakeRemote();
+  t.set(timerGoal(2, 'min'), walk(0));
+  assert.equal(t.update(walk(70), r), 'cooldown');
+  assert.equal(calls.warn, 1);
+});
+
+test('a distance goal warns 30 s ahead at the current speed and cools down for the distance 60 s takes at the minimum', () => {
+  const { t, calls } = timer(), r = fakeRemote(L400, 300);
+  const at = (m, speedRaw = 300) => walk(0, m, { speedRaw });
+  t.set(timerGoal(0.5, 'mi'), at(0));                 // 804.7 m
+  const coolM = 0.6 * M_PER.mi / 3600 * 60;          // 16.1 m at 0.6 mph
+  assert.equal(t.update(at(700), r), 'set');
+  assert.equal(Math.round(t.secondsLeft(at(700), r.speedRange)), Math.round((804.672 - 700 - coolM) / (3 * M_PER.mi / 3600)));
+  assert.equal(t.update(at(750), r), 'warning');      // 54.7 m left: 28.8 s at 3.0 mph before the cool-down
+  assert.equal(calls.warn, 1);
+  assert.equal(t.update(at(760, 60), r), 'warning', 'slowing down never goes back a phase');
+  assert.equal(t.update(at(790), r), 'cooldown');
+  assert.equal(r.target, 60);
+  assert.deepEqual(t.left(at(800)), { m: 804.672 - 800 });
+  assert.equal(t.update(at(805), r), 'off');
+  assert.equal(r.stops, 1);
+});
+
+test('the cool-down uses the minimum the treadmill reports', () => {
+  const { t } = timer(), r = fakeRemote(KMH, 400);
+  t.set(timerGoal(2, 'min'), walk(0));
+  t.update(walk(70), r);
+  assert.equal(r.target, 100);
+});
+
+test('a belt that is not moving makes no progress on a distance goal', () => {
+  const { t } = timer(), r = fakeRemote();
+  t.set(timerGoal(0.1, 'mi'), walk(0, 0));
+  assert.equal(t.update(walk(0, 0, { speedRaw: 0 }), r), 'set');
+  assert.equal(t.secondsLeft(walk(0, 0, { speedRaw: 0 }), r.speedRange), null, 'unknown while the belt is still');
 });
