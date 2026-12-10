@@ -60,7 +60,9 @@ nothing in the readout column (presets, timer, calories, warnings) can resize or
 and it stays fully on screen on short laptop displays without scrolling. */
 #stop { background: var(--stop); font-size: 56px; height: clamp(200px, calc(100vh - var(--stop-top, 320px) - 16px), 340px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 #stop .khint { font-size: 17px; font-weight: 600; letter-spacing: .02em; opacity: .9; }
-@media (hover: none) { #stop .khint { display: none; } }   /* touch screens: no keyboard to hint at */
+/* Touch-first screens (phones, tablets): no keyboard to hint at. Not `hover: none`, which a desktop with no
+mouse attached also reports. */
+@media (pointer: coarse) { #stop .khint { display: none; } }
 /* mph / km/h: in the card's corner, so it takes no room of its own. */
 .units { position: absolute; top: 14px; right: 22px; display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .units button { font: inherit; font-size: 14px; font-weight: 700; padding: 8px 14px; border: 0; background: var(--bg); color: var(--dim); cursor: pointer; touch-action: manipulation; }
