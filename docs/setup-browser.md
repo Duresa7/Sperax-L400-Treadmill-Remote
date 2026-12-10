@@ -32,6 +32,7 @@ That's it. Next time, double-click **Start L400 Remote** and click Connect. Clos
 | **mph / km/h** | The switch at the top right of the speed panel picks how speeds and distances are shown. This computer remembers it. The treadmill still changes speed in its own steps (0.1 mph on the L400). |
 | **Presets** | The three buttons under the target set it in one tap (1.5, 2.5 and 3.0 mph to start with). **Edit** changes them. They're saved in this browser. A preset outside the treadmill's range uses the nearest speed it offers. |
 | **Walk timer** | *Stop after* N minutes (or miles), then **Set timer**. The belt stops when the time is up. For the last minute it slows to its lowest speed to cool down. 30 seconds before that, a yellow banner appears (with three beeps if your browser allows sound) offering **+5 min** or **Cancel timer**. |
+| **Calories** | Off to start with. Open **Settings**, tick **Show calories (estimate)** and enter your weight once (lb or kg). It stays on this computer, and unticking the box deletes it. The speed panel then shows an estimate from your weight, speed and time, and each walk saved after that keeps it. It's a rough guide, not a measurement. |
 
 The keys work wherever the focus is, even on another button. Space and Esc always STOP. The arrow keys change the speed, except while you're typing in a box (the timer, a preset). The STOP button reminds you: *Keyboard: Space = STOP*.
 
@@ -41,7 +42,7 @@ The page keeps your screen awake while connected.
 
 ## Past walks
 
-Each walk is saved when the belt stops. Open **Past walks** at the bottom of the page to see the date, time, distance and average speed of each one.
+Each walk is saved when the belt stops. Open **Past walks** at the bottom of the page to see the date, time, distance and average speed of each one (and the calorie estimate, if you turned it on).
 
 - **Download CSV** saves all your walks as a spreadsheet file.
 - **Delete all** removes them from this computer.

@@ -74,9 +74,17 @@ STOP always ends the walk, paused or not. While paused or pausing, speed changes
 - **Keys:** a capture listener on `window` handles them before any control. Space and Esc always STOP (keydown and keyup are both cancelled, so a focused button is never "clicked"). ↑ / ↓ step the target, except in an `input`, `select` or `textarea`, which keep them. **S** starts the belt. The first S of a visit only shows a prompt over the presets, and a second S within 10 s (or its Start button) starts. After that, S starts at once until the page is reloaded. Ctrl/Cmd/Alt+S, key repeat and S typed in a field are ignored.
 - **Units:** the treadmill keeps its own unit and steps. Only the display converts (`fmtSpeed()`, `fmtDistance()`): speed, target, presets, distance, the timer's distance unit and the Past walks list. The choice is saved as the `units` setting. Until it's set, the treadmill's own unit is shown. Speeds in their own unit are cut to 0.1 like the firmware. Converted ones are rounded.
 
+## Calorie estimate (browser remote)
+
+Off by default. Ticking **Show calories (estimate)** in Settings asks for the user's weight once, in lb or kg (55–660 lb, 25–300 kg). It's kept in the settings on the device only, and turning calories off deletes it. `estimateKcal()` in [web/walk.js](../web/walk.js) uses the ACSM walking equation, with no incline:
+
+> VO2 (ml/kg/min) = 0.1 × speed (m/min) + 3.5  ·  kcal/min = VO2 × kg / 200
+
+Speed is linear in it, so over a whole walk it adds up exactly to kcal = kg / 200 × (0.1 × metres + 3.5 × minutes), from the belt's distance and belt time (pauses excluded). The readout shows it as a third stat, always labelled "estimate". While it's on, the recorder adds `calories` to each walk it saves. Unit tests check the formula against a worked example (70 kg, 3.0 mph for 30 min = 121.24 kcal).
+
 ## Settings (browser remote)
 
-[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets`, `timer` (the last timer set), `units` and `pausePath` (how each treadmill pauses, by Bluetooth name). Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
+[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets`, `timer` (the last timer set), `units`, `pausePath` (how each treadmill pauses, by Bluetooth name), `calories` (on or off) and `weight` (`{ value, unit }` as typed). Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
 
 ## Walk history (browser remote)
 
@@ -84,17 +92,17 @@ STOP always ends the walk, paused or not. While paused or pausing, speed changes
 
 - **When a walk is saved:** a walk opens when the treadmill confirms START. It's saved when the belt stops while connected (STOP or timer end), when the link drops (and updated after the auto-STOP), when you leave the remote, and when the page is hidden. Every save reuses the walk's id, so you get one record per walk. Starts that never moved the belt aren't saved.
 - **Pauses:** a walk stays open while `paused` is true, and treadmill counters that restart from 0 are added up, so a paused walk is one record.
-- **Record (schema 1):** `{ id: uuid, schemaVersion: 1, startedAt, endedAt (ISO 8601), durationS (belt time), distance, avgSpeed, unit: "mi" | "km", source: "browser", programId? }`. With `unit: "mi"`, distance is in miles and avgSpeed in mph.
+- **Record (schema 1):** `{ id: uuid, schemaVersion: 1, startedAt, endedAt (ISO 8601), durationS (belt time), distance, avgSpeed, unit: "mi" | "km", source: "browser", programId?, calories? }`. With `unit: "mi"`, distance is in miles and avgSpeed in mph. `calories` (whole kcal, an estimate) is only there for walks saved while calories were on. Older readers ignore it, so the schema stays 1.
 - **Storage:** `localStorage` key `l400.history.v1`, newest 1000 walks. Every access is in try/catch. If storage is blocked or full, walks are kept in memory for the visit and the panel says so. Entries with another `schemaVersion` are kept but not shown.
 - **Origin:** storage belongs to the page's origin (`localhost:8338` from the launcher), so the history is per browser and per computer.
-- **CSV:** RFC 4180, oldest walk first. Text that a spreadsheet would treat as a formula gets a leading `'`.
+- **CSV:** RFC 4180, oldest walk first, one column per record field (`calories` is empty when a walk has none). Text that a spreadsheet would treat as a formula gets a leading `'`.
 - **Demo:** walks from the demo are listed but kept in memory only.
 
 ## Repo layout
 
 | Path | What |
 |---|---|
-| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), presets and walk timer (`walk.js`), settings (`settings.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
+| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), presets, walk timer and calorie estimate (`walk.js`), settings (`settings.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
 | `firmware/waveshare-remote/` | Waveshare ESP32-S3-Touch-LCD-5B (LVGL + ESP32_Display_Panel + NimBLE) |
 | `firmware/esp32-remote/` | Freenove ESP32-WROVER button + LCD1602 remote (NimBLE) |
 | `firmware/waveshare-idf/` | Prototype of the Waveshare remote on ESP-IDF 6.1 + LVGL 9 + NimBLE, with OpenTouchDeck's board code ([issue #11](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/11), [README](../firmware/waveshare-idf/README.md)). Not shipped |
@@ -124,7 +132,7 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it, except `web/HEADERS.md`, which ships in the web bundle. Tags always run. To run it by hand: Actions → CI → Run workflow.
 
-1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, the keyboard (real key presses with focus on other controls), presets, the units toggle, the walk timer, pause and resume (a treadmill that pauses and one that ignores PAUSE), walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, the keyboard (real key presses with focus on other controls), presets, the units toggle, the walk timer, pause and resume (a treadmill that pauses and one that ignores PAUSE), the calorie estimate (off by default, the weight asked once, saved with the walk), walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
 2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer. The Waveshare job also builds the measurement build (`waveshare-5b-measure`, [firmware-measurements.md](firmware-measurements.md)) and keeps it as the `measure-waveshare-5b` artifact.
 4. **ESP-IDF prototype:** host tests for its remote logic and serial link with sanitizers, cppcheck, then the normal and measurement builds in the `espressif/idf:v6.1` container, packaged as the `prototype-waveshare-idf` artifact. The prototype and measurement images stay out of the bundle and releases.
