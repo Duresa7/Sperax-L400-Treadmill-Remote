@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAUSE_CONFIRM_MS, SIM_PAUSE, cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
+import { PAUSE_CONFIRM_MS, SIM_PAUSE, hex, cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -628,3 +628,20 @@ for (const mode of ['ignored', 'rejected']) {
     sim.close();
   });
 }
+
+test('the simulator sends replies and statuses in the order it made them', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const events = [];
+  const sim = new SimTreadmill({ onCp: b => events.push(`cp ${hex(b)}`), onStatus: b => events.push(`status ${hex(b)}`), onData: () => {} });
+  sim.write(cmd.requestControl());
+  sim.write(cmd.start());
+  t.mock.timers.tick(4000);
+  sim.write(cmd.stop());
+  for (let i = 0; i < 1000 && sim.state !== 'idle'; i++) t.mock.timers.tick(10);
+  assert.equal(sim.state, 'idle');
+  sim.write(cmd.start());                  // the moment it goes idle, with its status 01 still on the way
+  t.mock.timers.tick(200);
+  const i01 = events.lastIndexOf('status 01'), iStart = events.lastIndexOf('cp 80 07 01');
+  assert.ok(i01 >= 0 && i01 < iStart, `the idle status comes before the reply to the later START: ${events.join(' | ')}`);
+  sim.close();
+});
