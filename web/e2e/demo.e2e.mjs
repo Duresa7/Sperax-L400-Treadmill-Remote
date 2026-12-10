@@ -152,6 +152,16 @@ try {
   const unitPressed = () => evaluate(`document.querySelector('.units [aria-pressed=true]').dataset.unit`);
   const forgetUnitChoice = () => evaluate(`(() => { const s = JSON.parse(localStorage.getItem('l400.settings.v1') || '{}'); delete s.units;
     localStorage.setItem('l400.settings.v1', JSON.stringify(s)); })()`);
+  // Phone size on or off. Headless Chrome marks the page hidden when the device metrics change, and then
+  // throttles its timers to about once a second, which would slow the remote and the simulator to a crawl.
+  // Bringing it to the front makes it visible again.
+  const phoneSize = async on => {
+    if (on) await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    else await send('Emulation.clearDeviceMetricsOverride');
+    await send('Page.bringToFront');
+    await sleep(150);
+    assert.equal(await evaluate('document.hidden'), false, 'the page must stay visible, or its timers are throttled');
+  };
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   // STOP is where it was (`ref`), fully on screen, and on top: nothing covers its centre or its corners.
   const stopClear = async (label, ref) => {
@@ -312,7 +322,7 @@ try {
 
   // Phone width: STOP is pinned to the bottom of the screen. It's in the same place, on screen and on top
   // at the top of the page and with the history open and the page scrolled to the bottom.
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await phoneSize(true);
   await evaluate(`window.scrollTo(0, 0)`);
   await sleep(200);
   const phoneStop = await stopClear('phone width, top of the page');
@@ -322,7 +332,7 @@ try {
   await stopClear('phone width, scrolled to the bottom', phoneStop);
   // The last panel can still be scrolled clear of STOP.
   assert.ok((await rect('#history')).bottom <= phoneStop.top, 'the history stays hidden under STOP');
-  await send('Emulation.clearDeviceMetricsOverride');
+  await phoneSize(false);
 
   await tap('#disconnect');                                     // Exit demo: back to the real (empty) history
   h = await history();
@@ -363,12 +373,11 @@ try {
   await waitFor('target drops to the minimum', s => s.target === '0.6' && s.running, 2000);
   await stopClear('cool-down', stopFast);
   // Phone width with the banner up: STOP pinned, uncovered, and the banner on screen.
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-  await sleep(150);
+  await phoneSize(true);
   await stopClear('phone width, cool-down banner');
   const banner = await rect('#timerBanner');
   assert.ok(banner.top >= 0 && banner.bottom <= (await rect('#stop')).top, `banner off screen or under STOP at phone width: ${JSON.stringify(banner)}`);
-  await send('Emulation.clearDeviceMetricsOverride');
+  await phoneSize(false);
   await waitFor('belt at the minimum for the cool-down', s => s.speed <= 0.6 && s.running, 6000);
   await waitFor('timer sent STOP', s => !s.running, 9000);
   tm = await timerUi();
