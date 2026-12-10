@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_PRESETS, presetValue, readPresets, presetRaw, WalkTimer, timerGoal, M_PER, WARN_S, COOLDOWN_S } from '../walk.js';
-import { describeSpeedRange } from '../ftms.js';
+import { describeSpeedRange, Remote, SimTreadmill, cmd } from '../ftms.js';
 
 const L400 = describeSpeedRange({ min: 60, max: 380, step: 10 });   // 0.6-3.8 mph
 const KMH = describeSpeedRange({ min: 100, max: 600, step: 10 });   // 1.0-6.0 km/h
@@ -187,4 +187,42 @@ test('a belt that is not moving makes no progress on a distance goal', () => {
   t.set(timerGoal(0.1, 'mi'), walk(0, 0));
   assert.equal(t.update(walk(0, 0, { speedRaw: 0 }), r), 'set');
   assert.equal(t.secondsLeft(walk(0, 0, { speedRaw: 0 }), r.speedRange), null, 'unknown while the belt is still');
+});
+
+test('the walk timer stops a simulated treadmill after the cool-down', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let sim;
+  const r = new Remote({ write: async b => { sim.write(b); return true; } });
+  sim = new SimTreadmill({ onCp: b => r.onCp(b), onStatus: b => r.onStatus(b), onData: b => r.onData(b), timeScale: 10 });
+  const events = [];
+  const timer = new WalkTimer({ onWarn: () => events.push(`warn@${r.elapsedS}`), onDone: () => events.push(`done@${r.elapsedS}`) });
+  const snap = () => ({ s: r.elapsedS, m: r.distanceM, running: r.running, paused: false, speedRaw: r.speedRaw });
+  let coolSpeed = Infinity;                          // lowest belt speed seen during the cool-down
+  const run = async ms => {
+    for (let i = 0; i < ms / 50; i++) {
+      t.mock.timers.tick(50); await r.tick(); timer.update(snap(), r);
+      if (timer.state === 'cooldown') coolSpeed = Math.min(coolSpeed, r.speedRaw);
+    }
+  };
+
+  sim.write(cmd.requestControl());
+  await r.onConnected(sim.trainingIdle());
+  r.setTarget(250);
+  timer.set(timerGoal(2, 'min'), snap());            // before START: counts from the start
+  await r.start();
+  await run(8000);                                   // countdown, then ~4 s at 10x: 40 belt seconds
+  assert.equal(timer.state, 'warning');
+  assert.equal(r.target, 250);
+  await run(4000);
+  assert.equal(timer.state, 'cooldown');
+  assert.equal(r.target, 60);
+  await run(8000);                                   // the 60 s cool-down is 6 s at 10x
+  assert.equal(coolSpeed, 60, 'the belt slowed to the minimum before STOP');
+  assert.equal(timer.state, 'off');
+  assert.equal(r.running, false);
+  assert.ok(r.elapsedS >= 120 && r.elapsedS <= 130, `stopped at ${r.elapsedS} s`);
+  assert.match(events.join(), /^warn@(3\d),done@12\d$/);
+  await run(8000);
+  assert.equal(sim.state, 'idle');
+  sim.close();
 });

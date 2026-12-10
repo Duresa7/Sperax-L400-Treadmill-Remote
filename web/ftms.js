@@ -264,15 +264,17 @@ export const SIM_PROFILES = Object.freeze({
  * A simulated L400 for demo mode, behaving like the real one in our logs:
  * START needs Request Control first, ~3.5 s countdown, belt starts at its minimum speed,
  * ramps 0.5 units/s, Treadmill Data once a second, STOP ramps down to idle.
- * Pass `profile: SIM_PROFILES.kmh` to simulate a treadmill that reports a km/h range.
+ * Pass `profile: SIM_PROFILES.kmh` to simulate a treadmill that reports a km/h range, and
+ * `timeScale: 10` to make its elapsed time and distance count 10x faster (the countdown and the speed
+ * ramps stay real-time), so a walk timer can be seen to the end in seconds.
  */
 export class SimTreadmill {
   // Timers are wrapped: browsers throw "Illegal invocation" if setInterval is called as a method of another object.
-  constructor({ onCp, onStatus, onData, profile = SIM_PROFILES.l400, now = () => Date.now(), timers = {
+  constructor({ onCp, onStatus, onData, profile = SIM_PROFILES.l400, timeScale = 1, now = () => Date.now(), timers = {
     setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t),
     setInterval: (f, ms) => setInterval(f, ms), clearInterval: t => clearInterval(t),
   } }) {
-    Object.assign(this, { onCp, onStatus, onData, profile, now, timers });
+    Object.assign(this, { onCp, onStatus, onData, profile, timeScale, now, timers });
     this.state = 'idle';            // idle | countdown | running | stopping
     this.control = false;
     this.speed = 0;                 // raw: 0.01 mph on the L400
@@ -330,12 +332,12 @@ export class SimTreadmill {
       const d = this.setpoint - this.speed, max = 50 * dt;
       this.speed += Math.max(-max, Math.min(max, d));
       if (this.state === 'stopping' && this.speed <= 0) { this.speed = 0; this.state = 'idle'; this.status(0x01); }
-      this.dist += this.speed * this.profile.metres / 3600 * dt;
+      this.dist += this.speed * this.profile.metres / 3600 * dt * this.timeScale;
     }
     this.secAcc += dt;
     if (this.secAcc >= 1) {
       this.secAcc -= 1;
-      if (this.state === 'running') this.elapsed++;
+      if (this.state === 'running') this.elapsed += this.timeScale;
       if (this.state !== 'idle' || this.speed > 0) {
         const s = Math.round(this.speed), m = Math.floor(this.dist), e = this.elapsed;
         this.onData(Uint8Array.of(0x86, 0x04, s & 0xff, s >> 8, s & 0xff, s >> 8, m & 0xff, (m >> 8) & 0xff, m >> 16, 0, 0, 0xff, 0xff, 0xff, e & 0xff, e >> 8));

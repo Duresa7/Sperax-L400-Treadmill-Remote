@@ -313,3 +313,20 @@ test('end to end against a simulated km/h treadmill', async t => {
   assert.equal(sim.state, 'idle');
   sim.close();
 });
+
+test('timeScale makes the simulated time and distance count faster', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let sim;
+  const r = new Remote({ write: async b => { sim.write(b); return true; } });
+  sim = new SimTreadmill({ onCp: b => r.onCp(b), onStatus: b => r.onStatus(b), onData: b => r.onData(b), timeScale: 10 });
+  const run = async ms => { for (let i = 0; i < ms / 50; i++) { t.mock.timers.tick(50); await r.tick(); } };
+  sim.write(cmd.requestControl());
+  await r.onConnected(sim.trainingIdle());
+  await r.start();
+  await run(3600);                            // countdown
+  const s0 = r.elapsedS;
+  await run(5000);
+  assert.ok(r.elapsedS - s0 >= 40 && r.elapsedS - s0 <= 60, `5 s at 10x: ${r.elapsedS - s0} belt seconds`);
+  assert.ok(r.distanceM >= 10, `distance counts 10x too: ${r.distanceM} m`);   // 0.6 mph for ~50 s
+  sim.close();
+});
