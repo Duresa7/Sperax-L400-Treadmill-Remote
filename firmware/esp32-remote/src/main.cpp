@@ -258,6 +258,15 @@ static bool connectTreadmill(const NimBLEAddress &addr) {
   delay(100);
   chCP = cp;
   connected = true;
+  // If the link dropped during the sequence above, onDisconnect() already ran and cleared
+  // `connected`; the line above would undo that and leave a dead link showing as connected (#24).
+  // Re-check after setting it, so a drop on either side of the assignment is caught.
+  if (!client->isConnected()) {
+    connected = false;
+    chCP = nullptr;
+    Serial.println("link dropped while connecting, scanning again");
+    return false;
+  }
   Serial.println("Connected.");
   return true;
 }
