@@ -172,6 +172,14 @@ try {
   await evaluate(`document.getElementById('history').open = true`);
   await stopClear('history open', stopHome);
   assert.ok(!overlaps(await rect('#stop'), await rect('#history')), 'history covers STOP');
+  // Desktop: STOP's column sticks to the top of the screen, so scrolling down to the panels keeps it in view.
+  await evaluate(`document.getElementById('settings').open = true; window.scrollTo(0, document.documentElement.scrollHeight)`);
+  await sleep(200);
+  assert.ok(await evaluate('scrollY') > 100, 'the page should scroll here');
+  await stopClear('desktop, panels open and scrolled to the bottom');
+  await evaluate(`document.getElementById('settings').open = false; window.scrollTo(0, 0)`);
+  await sleep(200);
+  await stopClear('desktop, back at the top', stopHome);
 
   // Download CSV: capture the blob instead of saving a file.
   const csv = await evaluate(`new Promise(res => {
