@@ -1,6 +1,6 @@
 /* Styles for remote.html. Kept out of the page so a strict CSP (style-src 'self') allows them. */
 :root {
-  --warn-bg: #fef3c7; --warn-fg: #78350f;
+  --warn-bg: #fef3c7; --warn-fg: #78350f; --pause: #b45309;
   --bg: #f4f6f9; --card: #ffffff; --text: #111827; --dim: #5b6575; --line: #dfe3ea;
   --go: #16a34a; --stop: #dc2626; --step: #2563eb; --warn: #b45309; --ok: #15803d; --lost: #991b1b;
   --btn-text: #ffffff; --shadow: 0 1px 3px rgba(0,0,0,.08);
@@ -44,6 +44,7 @@ main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gr
 so STOP stays in view while the panels below the readout scroll past. */
 .controls { grid-column: 2; grid-row: 1 / span 2; display: grid; grid-template-rows: auto auto; gap: 16px; align-self: start; position: sticky; top: 16px; }
 #start { background: var(--go); font-size: 40px; height: 130px; }
+#start[data-state="pause"], #start[data-state="pausing"] { background: var(--pause); }
 /* STOP has a fixed size and sits at the top of its column: nothing in the readout card (presets, timer,
 calories) can resize or move it. */
 #stop { background: var(--stop); font-size: 56px; height: 340px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }

@@ -100,7 +100,10 @@ try {
     status: document.getElementById('status').textContent,
     speed: Number(document.getElementById('speed').textContent) || 0,
     target: document.getElementById('target').textContent,
-    running: document.getElementById('start').textContent === 'RUNNING',
+    running: ['pause', 'pausing'].includes(document.getElementById('start').dataset.state),   // START shows PAUSE while the belt runs
+    paused: document.getElementById('start').dataset.state === 'resume',
+    button: document.getElementById('start').textContent,
+    time: document.getElementById('time').textContent,
     lost: document.getElementById('lost').classList.contains('on'),
     unit: document.querySelector('.unit').textContent,
     dist: document.getElementById('dist').textContent,
