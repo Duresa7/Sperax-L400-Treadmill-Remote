@@ -273,6 +273,7 @@ test('end to end against the simulated treadmill', async t => {
   await run(4000);
   assert.equal(r.running, false);
   assert.equal(sim.state, 'idle');
+  assert.equal(r.speedRaw, 0, 'a last packet at 0 before going idle, as in the L400 log');
   sim.close();
 });
 

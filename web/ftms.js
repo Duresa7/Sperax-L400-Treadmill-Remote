@@ -459,17 +459,22 @@ export class SimTreadmill {
     if (this.state === 'running' || this.state === 'stopping' || this.state === 'paused') {
       const d = this.setpoint - this.speed, max = 50 * dt;
       this.speed += Math.max(-max, Math.min(max, d));
-      if (this.state === 'stopping' && this.speed <= 0) { this.speed = 0; this.state = 'idle'; this.status(0x01); }
+      if (this.state === 'stopping' && this.speed <= 0) {   // like the L400: a last packet at 0, then idle
+        this.speed = 0; this.state = 'idle'; this.data(); this.status(0x01);
+      }
       this.dist += this.speed * this.profile.metres / 3600 * dt * this.timeScale;
     }
     this.secAcc += dt;
     if (this.secAcc >= 1) {
       this.secAcc -= 1;
       if (this.state === 'running') this.elapsed += this.timeScale;
-      if (this.state !== 'idle' || this.speed > 0) {
-        const s = Math.round(this.speed), m = Math.floor(this.dist), e = this.elapsed;
-        this.onData(Uint8Array.of(0x86, 0x04, s & 0xff, s >> 8, s & 0xff, s >> 8, m & 0xff, (m >> 8) & 0xff, m >> 16, 0, 0, 0xff, 0xff, 0xff, e & 0xff, e >> 8));
-      }
+      if (this.state !== 'idle' || this.speed > 0) this.data();
     }
+  }
+
+  /** Treadmill Data (0x2ACD) with flags 0x0486, as the L400 sends it. */
+  data() {
+    const s = Math.round(this.speed), m = Math.floor(this.dist), e = this.elapsed;
+    this.onData(Uint8Array.of(0x86, 0x04, s & 0xff, s >> 8, s & 0xff, s >> 8, m & 0xff, (m >> 8) & 0xff, m >> 16, 0, 0, 0xff, 0xff, 0xff, e & 0xff, e >> 8));
   }
 }
