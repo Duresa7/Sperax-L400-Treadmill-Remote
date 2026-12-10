@@ -24,22 +24,23 @@
   <button class="hbtn" id="disconnect" type="button" hidden>Disconnect</button>
 </header>
 
-<div id="nobt">
-  <strong>This browser can't use Bluetooth.</strong>
-  Open it in <b>Chrome</b> or <b>Edge</b> (the Windows launcher opens Edge for you), and start it with the
-  <b>Start L400 Remote</b> launcher so it runs from <code>localhost</code>. You can still press <b>Try demo</b>.
-</div>
-
-<div id="rangeWarn" role="alert">
-  <strong>⚠ This treadmill's speed range looks unusual (<span class="nativeRange"></span>).</strong>
-  The remote reads it as <b>km/h</b>, as the Bluetooth fitness standard says, but your treadmill may use mph.
-  Check them against the treadmill's own display before you rely on them, and please
-  <a href="https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml" target="_blank" rel="noopener">report your treadmill</a>
-  so we can support it properly.
-</div>
-
 <main>
-  <section class="card readout" aria-label="Readout">
+  <div class="top">
+    <div id="nobt">
+      <strong>This browser can't use Bluetooth.</strong>
+      Open it in <b>Chrome</b> or <b>Edge</b> (the Windows launcher opens Edge for you), and start it with the
+      <b>Start L400 Remote</b> launcher so it runs from <code>localhost</code>. You can still press <b>Try demo</b>.
+    </div>
+
+    <div id="rangeWarn" role="alert">
+      <strong>⚠ This treadmill's speed range looks unusual (<span class="nativeRange"></span>).</strong>
+      The remote reads it as <b>km/h</b>, as the Bluetooth fitness standard says, but your treadmill may use mph.
+      Check them against the treadmill's own display before you rely on them, and please
+      <a href="https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml" target="_blank" rel="noopener">report your treadmill</a>
+      so we can support it properly.
+    </div>
+
+    <section class="card readout" aria-label="Readout">
     <div class="cap">Speed (<span class="unit">mph</span>)</div>
     <div class="units" role="group" aria-label="Show speeds in">
       <button type="button" data-unit="mph" aria-pressed="true">mph</button>
@@ -85,6 +86,7 @@
       <p>Reconnecting to send STOP…</p>
     </div>
   </section>
+  </div>
   <section class="controls" aria-label="Controls">
     <button class="big" id="start" type="button" aria-keyshortcuts="S" disabled>START</button>
     <button class="big" id="stop" type="button" aria-keyshortcuts="Space Escape"><span>■ STOP</span><span class="khint" aria-hidden="true">Keyboard: Space = STOP</span></button>
