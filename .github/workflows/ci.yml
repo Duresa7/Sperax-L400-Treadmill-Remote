@@ -79,6 +79,8 @@ jobs:
             env: waveshare-5b
             chip: ESP32-S3
             name: L400 Remote (Waveshare ESP32-S3-Touch-LCD-5B)
+            # Also built: the same firmware with the measurement lines on (docs/firmware-measurements.md).
+            measure_env: waveshare-5b-measure
           - dir: firmware/esp32-remote
             env: freenove-wrover
             chip: ESP32
@@ -107,6 +109,19 @@ jobs:
         with:
           name: firmware-${{ matrix.env }}
           path: dist/firmware
+          if-no-files-found: error
+      # Not named firmware-*: the measurement build stays out of the download bundle and the release.
+      - name: Measurement build (static analysis, build, package)
+        if: matrix.measure_env
+        run: |
+          (cd "${{ matrix.dir }}" && pio check -e "${{ matrix.measure_env }}" --fail-on-defect=high --fail-on-defect=medium)
+          (cd "${{ matrix.dir }}" && pio run -e "${{ matrix.measure_env }}")
+          python tools/build_web_firmware.py "${{ matrix.dir }}" "${{ matrix.measure_env }}" "${{ matrix.chip }}" "${{ matrix.name }}, measurement build" dist/measure
+      - uses: actions/upload-artifact@v4
+        if: matrix.measure_env
+        with:
+          name: measure-${{ matrix.env }}
+          path: dist/measure
           if-no-files-found: error
 
   # The ESP-IDF prototype (issue #11). Not in the bundle or the release until it's adopted.
