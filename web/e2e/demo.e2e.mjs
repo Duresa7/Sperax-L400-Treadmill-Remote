@@ -120,6 +120,18 @@ try {
   const rect = sel => evaluate(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect();
     return { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height }; })()`);
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  // STOP is where it was (`ref`), fully on screen, and on top: nothing covers its centre or its corners.
+  const stopClear = async (label, ref) => {
+    const r = await rect('#stop');
+    if (ref) assert.deepEqual(r, ref, `STOP moved: ${label}`);
+    const view = await evaluate('({ w: innerWidth, h: innerHeight })');
+    assert.ok(r.top >= 0 && r.left >= 0 && r.bottom <= view.h && r.right <= view.w, `STOP off screen: ${label} ${JSON.stringify(r)}`);
+    const hidden = await evaluate(`(() => { const r = document.getElementById('stop').getBoundingClientRect(), i = 20;
+      return [[r.left + r.width / 2, r.top + r.height / 2], [r.left + i, r.top + i], [r.right - i, r.top + i], [r.left + i, r.bottom - i], [r.right - i, r.bottom - i]]
+        .filter(([x, y]) => !document.elementFromPoint(x, y)?.closest('#stop')).length; })()`);
+    assert.equal(hidden, 0, `STOP covered: ${label}`);
+    return r;
+  };
 
   await send('Runtime.enable');
   await send('Page.enable');
@@ -131,14 +143,17 @@ try {
     'remote.css did not load: STOP should be red');
   assert.equal(l400.unit, 'mph', 'the L400 range means mph');
   assert.equal(l400.rangeWarn, false, 'no range warning for the L400');
+  const stopHome = await stopClear('demo connected');
 
   for (let i = 0; i < 8; i++) await tap('#plus');            // preset 1.4 mph before starting
   await waitFor('preset shows 1.4', s => s.target === '1.4', 2000);
   await tap('#start');
   await waitFor('belt running at the preset', s => s.running && s.speed >= 1.4, 12000);
+  await stopClear('belt running (longer status)', stopHome);
 
   await tap('#dropLink');
   await waitFor('LINK LOST warning', s => s.lost && s.status.includes('LINK LOST'), 2000);
+  await stopClear('LINK LOST warning', stopHome);
   await waitFor('auto-STOP after reconnect', s => !s.lost && !s.running, 6000);
   await waitFor('belt slowing down', s => s.speed < 1.4, 4000);
 
@@ -154,9 +169,8 @@ try {
   assert.equal(h.saved, null, 'demo walks must not reach localStorage');
 
   // Opening the panel must not move or cover STOP.
-  const stopBefore = await rect('#stop');
   await evaluate(`document.getElementById('history').open = true`);
-  assert.deepEqual(await rect('#stop'), stopBefore, 'STOP moved when the history opened');
+  await stopClear('history open', stopHome);
   assert.ok(!overlaps(await rect('#stop'), await rect('#history')), 'history covers STOP');
 
   // Download CSV: capture the blob instead of saving a file.
@@ -174,12 +188,18 @@ try {
   assert.equal(h.count, 0);
   assert.ok(h.csvDisabled);
 
-  // Phone width: with the panel open and the page scrolled to the bottom, STOP is still on screen.
+  // Phone width: STOP is pinned to the bottom of the screen. It's in the same place, on screen and on top
+  // at the top of the page and with the history open and the page scrolled to the bottom.
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await evaluate(`window.scrollTo(0, 0)`);
+  await sleep(200);
+  const phoneStop = await stopClear('phone width, top of the page');
+  assert.ok(phoneStop.bottom > 844 - 40 && phoneStop.height >= 120, `STOP not pinned to the bottom: ${JSON.stringify(phoneStop)}`);
   await evaluate(`window.scrollTo(0, document.documentElement.scrollHeight)`);
   await sleep(200);
-  const phoneStop = await rect('#stop');
-  assert.ok(phoneStop.top >= 0 && phoneStop.bottom <= 844, `STOP off screen at phone width: ${JSON.stringify(phoneStop)}`);
+  await stopClear('phone width, scrolled to the bottom', phoneStop);
+  // The last panel can still be scrolled clear of STOP.
+  assert.ok((await rect('#history')).bottom <= phoneStop.top, 'the history stays hidden under STOP');
   await send('Emulation.clearDeviceMetricsOverride');
 
   await tap('#disconnect');                                     // Exit demo: back to the real (empty) history
