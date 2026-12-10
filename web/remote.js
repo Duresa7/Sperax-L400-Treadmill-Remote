@@ -11,7 +11,7 @@ const log = (...a) => console.log('[L400]', ...a);
 let remote = null, sim = null, device = null, cp = null, mode = null, manualDisconnect = false, wakeLock = null, demoProfile = 'l400';
 // remote.html?demo&fast: the simulated treadmill's time and distance count 10x faster (for trying the timer, and the e2e test).
 const demoTimeScale = new URLSearchParams(location.search).has('fast') ? 10 : 1;
-// What the simulated treadmill does with PAUSE: 'supported' or 'ignored' (Simulate pause ignored), or ?demo&pause=rejected.
+// What the simulated treadmill does with PAUSE: 'supported' or 'ignored' (Simulate: pause ignored), or ?demo&pause=rejected.
 let demoPause = (p => (SIM_PAUSE.includes(p) ? p : 'supported'))(new URLSearchParams(location.search).get('pause'));
 const hooked = new WeakSet();
 
@@ -229,8 +229,8 @@ function showButtons() {
   $('disconnect').hidden = !mode;
   $('disconnect').textContent = mode === 'demo' ? 'Exit demo' : 'Disconnect';
   $('demoTools').classList.toggle('on', mode === 'demo');
-  $('demoUnit').textContent = demoProfile === 'kmh' ? 'Simulate the L400 (mph)' : 'Simulate a km/h treadmill';
-  $('demoPause').textContent = demoPause === 'supported' ? 'Simulate pause ignored' : 'Simulate pause supported';
+  $('demoUnit').textContent = demoProfile === 'kmh' ? 'the L400 (mph)' : 'km/h treadmill';
+  $('demoPause').textContent = demoPause === 'supported' ? 'pause ignored' : 'pause supported';
 }
 
 // ---------------- Presets ----------------

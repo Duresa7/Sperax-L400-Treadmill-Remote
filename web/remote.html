@@ -13,10 +13,11 @@
   <h1>L400 Remote</h1>
   <span id="status" role="status" aria-live="polite">Not connected</span>
   <span class="spacer"></span>
-  <span id="demoTools">
-    <button class="hbtn" id="dropLink" type="button">Simulate link loss</button>
-    <button class="hbtn" id="demoUnit" type="button">Simulate a km/h treadmill</button>
-    <button class="hbtn" id="demoPause" type="button">Simulate pause ignored</button>
+  <span id="demoTools" role="group" aria-labelledby="demoToolsLabel">
+    <span class="cap" id="demoToolsLabel">Simulate</span>
+    <button class="hbtn" id="dropLink" type="button">link loss</button>
+    <button class="hbtn" id="demoUnit" type="button">km/h treadmill</button>
+    <button class="hbtn" id="demoPause" type="button">pause ignored</button>
   </span>
   <button class="hbtn primary" id="connect" type="button">Connect treadmill</button>
   <button class="hbtn" id="demo" type="button">Try demo</button>
