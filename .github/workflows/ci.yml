@@ -109,6 +109,86 @@ jobs:
           path: dist/firmware
           if-no-files-found: error
 
+  # The ESP-IDF prototype (issue #11). Not in the bundle or the release until it's adopted.
+  firmware-idf-host:
+    name: ESP-IDF prototype (host tests + cppcheck)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: firmware/waveshare-idf
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
+      - name: Static analysis (cppcheck)
+        run: >-
+          cppcheck -q --enable=warning,performance,portability --error-exitcode=1 --inline-suppr
+          --suppress=unknownMacro -I main -I test -I components/board/include -I components/display/include
+          -I components/touch/include main components test
+      - name: Host tests (remote logic, serial link) with sanitizers
+        run: test/run.sh
+        env:
+          EXTRA_CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+
+  firmware-idf:
+    name: ESP-IDF prototype (waveshare-idf)
+    runs-on: ubuntu-latest
+    # The ESP-IDF release OpenTouchDeck builds with.
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v7
+      # The image compiles through ccache. Its folder is kept between runs under build-ccache/, which is git-ignored.
+      # Inside the container the workspace has a different absolute path, so the folder is set here, not in env:.
+      - name: Keep the compiler cache in the workspace
+        shell: bash
+        run: |
+          {
+            echo "CCACHE_DIR=$GITHUB_WORKSPACE/firmware/waveshare-idf/build-ccache"
+            echo "CCACHE_MAXSIZE=500M"
+            # ESP-IDF writes a specs file into every new build folder: key on content, not times.
+            echo "CCACHE_COMPILERCHECK=content"
+          } >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        with:
+          path: firmware/waveshare-idf/build-ccache
+          key: idf-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: idf-ccache-
+      - name: Build (normal, then measurement)
+        shell: bash
+        working-directory: firmware/waveshare-idf
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # Source the environment before strict mode: export.sh is not written for set -u.
+          . "$IDF_PATH/export.sh"
+          set -euo pipefail
+          idf.py build
+          idf.py -B build-measure -DSDKCONFIG=build-measure/sdkconfig \
+            "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.measure" build
+          # Only the measurement build prints MEASURE lines.
+          grep -qx 'CONFIG_L400_MEASURE=y' build-measure/sdkconfig
+          if grep -qx 'CONFIG_L400_MEASURE=y' sdkconfig; then echo "normal build has CONFIG_L400_MEASURE"; exit 1; fi
+          idf.py size
+      - name: Package for the browser installer
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          set -euo pipefail
+          python tools/build_web_firmware.py firmware/waveshare-idf waveshare-idf ESP32-S3 \
+            "L400 Remote (Waveshare 5B, ESP-IDF prototype)" dist/prototype
+          python tools/build_web_firmware.py firmware/waveshare-idf/build-measure waveshare-idf-measure ESP32-S3 \
+            "L400 Remote (Waveshare 5B, ESP-IDF prototype, measurement build)" dist/prototype
+      # A cache entry can't be replaced, so each run saves a new one and the next restores the newest.
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: firmware/waveshare-idf/build-ccache
+          key: idf-ccache-${{ github.run_id }}-${{ github.run_attempt }}
+      # Not named firmware-*: stays out of the download bundle and the release.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prototype-waveshare-idf
+          path: dist/prototype
+          if-no-files-found: error
+
   bundle:
     name: Download bundle (+ GitHub Release on v* tags)
     needs: [web, python, firmware]
