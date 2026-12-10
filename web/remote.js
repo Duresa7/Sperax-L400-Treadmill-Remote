@@ -2,7 +2,7 @@
 import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, SIM_PAUSE, parseSpeedRange, fmtMph, fmtSpeed, fmtTime, fmtDistance, speedIn, hex } from './ftms.js';
 import { HistoryStore, HistoryView, WalkRecorder, STORAGE_KEY } from './history.js';
 import { Settings, SETTINGS_KEY } from './settings.js';
-import { readPresets, presetRaw, presetValue, WalkTimer, timerGoal, TIMER_LIMITS, EXTEND_S, COOLDOWN_S, WARN_S, M_PER } from './walk.js';
+import { readPresets, presetRaw, presetValue, weightKg, estimateKcal, WEIGHT_LIMITS, WalkTimer, timerGoal, TIMER_LIMITS, EXTEND_S, COOLDOWN_S, WARN_S, M_PER } from './walk.js';
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -290,6 +290,64 @@ function renderPresets() {
   for (const el of document.querySelectorAll('.dunit')) el.textContent = unit;
 }
 
+// ---------------- Calories (optional, off by default) ----------------
+// "Show calories" asks for the user's weight once and keeps it in the settings on this device only.
+// Turning it off deletes the weight.
+/** The saved weight ({ value, unit } as typed) in kg, or null. */
+function savedKg() {
+  const w = settings.get('weight');
+  return w && typeof w === 'object' ? weightKg(w.value, w.unit) : null;
+}
+const caloriesWanted = () => settings.get('calories') === true;
+/** The weight to estimate with, or null while calories are off (or no weight is saved yet). */
+const caloriesKg = () => (caloriesWanted() ? savedKg() : null);
+
+/** The calorie settings (checkbox, weight form, note). Not on every tick, so typing isn't disturbed. */
+function renderCalorieSettings(askWeight = false) {
+  const want = caloriesWanted(), kg = savedKg(), w = settings.get('weight');
+  $('kcalOn').checked = want;
+  const ask = want && (askWeight || kg === null);
+  $('weightForm').hidden = !ask;
+  $('weightChange').hidden = !want || ask;
+  if (ask && !$('weight').value) {
+    $('weightUnit').value = kg !== null ? w.unit : displayUnit() === 'km/h' ? 'kg' : 'lb';
+    if (kg !== null) $('weight').value = String(w.value);
+  }
+  setKcalNote(!want ? 'Off. When on, the readout estimates calories from your weight, speed and time (ACSM walking equation). Turning it off deletes your weight.'
+    : ask ? 'Enter your weight once. It stays on this device.'
+      : `Estimated for ${w.value} ${w.unit}. Your weight stays on this device.`);
+}
+function setKcalNote(text, bad = false) { $('kcalNote').textContent = text; $('kcalNote').classList.toggle('bad', bad); }
+function toggleCalories() {
+  const on = $('kcalOn').checked;
+  settings.set('calories', on || undefined);
+  if (!on) { settings.set('weight', undefined); $('weight').value = ''; }
+  renderCalorieSettings();
+  if (!$('weightForm').hidden) $('weight').focus();
+  render();
+}
+function saveWeight(e) {
+  e.preventDefault();
+  const unit = $('weightUnit').value, value = Number($('weight').value);
+  if (weightKg(value, unit) === null) {
+    const lim = WEIGHT_LIMITS[unit];
+    setKcalNote(`Enter a weight from ${lim.lo} to ${lim.hi} ${unit}.`, true);
+    return;
+  }
+  const kept = settings.set('weight', { value, unit });
+  renderCalorieSettings();
+  if (!kept) setKcalNote("Saved for this visit only: this browser won't let the page store settings.");
+  render();
+}
+
+function renderCalories() {
+  const kg = caloriesKg();
+  recorder.kg = kg;                                 // saved walks get an estimate while it's on
+  $('stats').classList.toggle('kcal-on', kg !== null);
+  $('kcalCell').hidden = kg === null;
+  if (kg !== null) $('kcal').textContent = remote ? String(Math.round(estimateKcal({ distanceM: remote.walkM, durationS: remote.walkS, kg }))) : '0';
+}
+
 // ---------------- Walk timer ----------------
 let audio = null, timerDone = '', timerError = '';
 /** Sound needs a user gesture first: called when the timer is set. */
@@ -402,6 +460,7 @@ function render() {
   renderUnits();
   renderPresets();
   renderTimer();
+  renderCalories();
   const du = displayUnit();
   for (const el of document.querySelectorAll('.unit')) el.textContent = du;
   if (!remote) return;
@@ -449,6 +508,9 @@ $('presetEdit').addEventListener('click', editPresets);
 $('timerForm').addEventListener('submit', setTimer);
 $('timerForm').addEventListener('input', () => { timerError = ''; });
 $('keyConfirmYes').addEventListener('click', confirmKeyStart);
+$('kcalOn').addEventListener('change', toggleCalories);
+$('weightForm').addEventListener('submit', saveWeight);
+$('weightChange').addEventListener('click', () => { renderCalorieSettings(true); $('weight').focus(); });
 $('keyConfirmNo').addEventListener('click', hideKeyConfirm);
 $('timerExtend').addEventListener('click', extendTimer);
 for (const id of ['timerCancel', 'timerBannerCancel']) $(id).addEventListener('click', cancelTimer);
@@ -490,6 +552,7 @@ $('demoPause').onclick = switchDemoPause;
 
 if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
 showButtons();
+renderCalorieSettings();
 render();
 const demoParam = new URLSearchParams(location.search).get('demo');
 if (demoParam !== null) {                                       // remote.html?demo, or ?demo=kmh
