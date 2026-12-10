@@ -45,15 +45,24 @@
       <div class="val"><div class="cap">Target</div><div id="target">0.6</div></div>
       <button class="big step" id="plus" type="button" aria-label="Faster">+</button>
     </div>
-    <div class="presets" role="group" aria-label="Speed presets">
-      <button class="preset" type="button" data-preset="0" aria-pressed="false">1.5</button>
-      <button class="preset" type="button" data-preset="1" aria-pressed="false">2.5</button>
-      <button class="preset" type="button" data-preset="2" aria-pressed="false">3.0</button>
-      <button class="preset edit" id="presetEdit" type="button">Edit</button>
-    </div>
-    <div class="stats">
-      <div><div class="cap">Time</div><div class="stat" id="time">0:00</div></div>
-      <div><div class="cap">Distance</div><div class="stat" id="dist">0.00 mi</div></div>
+    <div class="lower">
+      <div class="presets" role="group" aria-label="Speed presets">
+        <button class="preset" type="button" data-preset="0" aria-pressed="false">1.5</button>
+        <button class="preset" type="button" data-preset="1" aria-pressed="false">2.5</button>
+        <button class="preset" type="button" data-preset="2" aria-pressed="false">3.0</button>
+        <button class="preset edit" id="presetEdit" type="button">Edit</button>
+      </div>
+      <div class="stats">
+        <div><div class="cap">Time</div><div class="stat" id="time">0:00</div></div>
+        <div><div class="cap">Distance</div><div class="stat" id="dist">0.00 mi</div></div>
+      </div>
+      <div id="timerBanner" class="banner" role="group" aria-label="Walk timer">
+        <p><strong id="timerBannerTitle" role="alert"></strong> <span id="timerBannerLeft"></span></p>
+        <div class="hactions">
+          <button class="hbtn" id="timerExtend" type="button">+5 min</button>
+          <button class="hbtn" id="timerBannerCancel" type="button">Cancel timer</button>
+        </div>
+      </div>
     </div>
     <div id="lost" role="alert">
       <h2>⚠ LINK LOST</h2>
@@ -67,6 +76,24 @@
     <button class="big" id="stop" type="button">■ STOP</button>
   </section>
   <div class="below">
+    <section class="card timer" aria-label="Walk timer">
+      <div class="cap">Walk timer</div>
+      <form class="trow" id="timerForm" novalidate>
+        <label for="timerN">Stop after</label>
+        <input class="num" id="timerN" type="number" inputmode="decimal" step="any" min="0.1" value="30">
+        <select class="num" id="timerUnit" aria-label="Minutes or distance">
+          <option value="min">minutes</option>
+          <option value="dist">miles</option>
+        </select>
+        <button class="hbtn primary" type="submit">Set timer</button>
+      </form>
+      <div class="trow" id="timerOn" hidden>
+        <span id="timerText"></span>
+        <button class="hbtn" id="timerCancel" type="button">Cancel timer</button>
+      </div>
+      <p class="pnote" id="timerNote" aria-live="polite"></p>
+    </section>
+
     <p class="note">
       Keys: <kbd>Space</kbd> or <kbd>Esc</kbd> = STOP · <kbd>↑</kbd> <kbd>↓</kbd> = speed. Hold + / − to change faster.
       Speeds are <span class="unit">mph</span> (<span class="rangeText">0.6–3.8</span>). The treadmill's power switch is always the emergency stop: keep it within reach.

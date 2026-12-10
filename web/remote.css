@@ -1,13 +1,15 @@
 /* Styles for remote.html. Kept out of the page so a strict CSP (style-src 'self') allows them. */
 :root {
+  --warn-bg: #fef3c7; --warn-fg: #78350f;
   --bg: #f4f6f9; --card: #ffffff; --text: #111827; --dim: #5b6575; --line: #dfe3ea;
   --go: #16a34a; --stop: #dc2626; --step: #2563eb; --warn: #b45309; --ok: #15803d; --lost: #991b1b;
   --btn-text: #ffffff; --shadow: 0 1px 3px rgba(0,0,0,.08);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0f1318; --card: #1a2029; --text: #f1f4f8; --dim: #8a96a8; --line: #2a323e; --warn: #f59e0b; --ok: #4ade80; --shadow: none; }
+  :root { --warn-bg: #3b2304; --warn-fg: #fde68a; --bg: #0f1318; --card: #1a2029; --text: #f1f4f8; --dim: #8a96a8; --line: #2a323e; --warn: #f59e0b; --ok: #4ade80; --shadow: none; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; }
 html { scrollbar-gutter: stable; }   /* a scrollbar appearing (e.g. opening Past walks) must not shift STOP */
 body { background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; }
@@ -50,6 +52,12 @@ calories) can resize or move it. */
 .preset[aria-pressed="true"] { background: var(--step); color: var(--btn-text); }
 .preset.edit { font-size: 15px; border-color: var(--line); color: var(--dim); }
 .preset:focus-visible { outline: 3px solid var(--step); outline-offset: 2px; }
+/* The timer's warning sits over the presets and stats, out to the card's edges, so showing it moves nothing. */
+.lower { position: relative; }
+.banner { position: absolute; inset: -9px -22px -22px; display: none; flex-direction: column; justify-content: center; gap: 10px; padding: 12px 22px; background: var(--warn-bg); color: var(--warn-fg); border-top: 3px solid var(--warn); }
+.banner.on { display: flex; }
+.banner p { margin: 0; font-size: 20px; font-variant-numeric: tabular-nums; }
+.banner .hactions { margin: 0; }
 #lost { position: absolute; inset: 0; background: var(--lost); color: #fff; padding: 28px; display: none; }
 #lost.on { display: block; }
 #lost h2 { font-size: 40px; margin: 0 0 12px; }
@@ -65,6 +73,10 @@ calories) can resize or move it. */
 /* Settings and Past walks: below the readout, collapsed by default, and the walk list scrolls inside a
 short box. */
 .card.panel { margin: 0 0 20px; padding: 0; }
+.timer { margin-bottom: 20px; }
+.trow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 10px 0 8px; }
+#timerText { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+select.num { width: auto; }
 .panel summary { padding: 16px 22px; cursor: pointer; }
 .panel summary:focus-visible { outline: 3px solid var(--step); outline-offset: -3px; }
 .panel fieldset { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
@@ -82,7 +94,9 @@ short box. */
 #historyList { list-style: none; margin: 0; padding: 0; max-height: min(40vh, 320px); overflow-y: auto; font-variant-numeric: tabular-nums; }
 #historyList li { padding: 8px 0; border-top: 1px solid var(--line); }
 @media (max-width: 760px) {
-.panel, .note { margin-bottom: 16px; }
+.panel, .note, .timer { margin-bottom: 16px; }
+  .banner { inset: -6px -18px -18px; padding: 10px 18px; }
+  .banner p { font-size: 18px; }
   header { padding: 12px 16px; }
   main { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; padding: 16px; gap: 16px; }
   .readout, .controls, .below { grid-column: 1; grid-row: auto; }
