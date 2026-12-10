@@ -74,14 +74,15 @@ const errors = [];
 let ws;
 try {
   let targets;
-  // A cold CI runner can take well over 10 s to start Chrome, so allow 60 s, and stop early if it exits.
+  // A cold CI runner can take well over 10 s to start Chrome, so allow 60 s. Don't stop when the spawned
+  // process exits: on Windows msedge.exe hands off to another process and exits 0 straight away.
   const deadline = Date.now() + 60000;
-  while (!targets && browserExit === null && Date.now() < deadline) {
+  while (!targets && Date.now() < deadline) {
     try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(200); }
   }
   if (!targets) {
     throw new Error(`the browser didn't open DevTools on port ${port}` +
-      (browserExit === null ? ' within 60 s' : ` (it exited: ${browserExit})`) + `\n--- browser stderr ---\n${browserLog}`);
+      ` within 60 s (spawned process ${browserExit === null ? 'still running' : `exited: ${browserExit}`})` + `\n--- browser stderr ---\n${browserLog}`);
   }
   ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => ws.addEventListener('open', r));
