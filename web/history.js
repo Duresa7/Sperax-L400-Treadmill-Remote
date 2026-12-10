@@ -212,16 +212,27 @@ export const fmtDuration = s => {
 const SPEED_UNIT = { mi: 'mph', km: 'km/h' };
 export const SHOW_MAX = 50;   // the list shows the latest walks; the CSV has all of them
 
+/**
+ * One line of the Past walks list: "Wed 9 Dec, 07:30 · 30:00 · 1.00 mi · 2.0 mph".
+ * `unit` ('mi' or 'km') converts the distance and speed; by default the walk's own unit is used.
+ */
+export function walkLine(w, unit = w.unit, locale = undefined) {
+  const u = Object.hasOwn(M_PER, unit) ? unit : w.unit, f = M_PER[w.unit] / M_PER[u];
+  const when = new Date(w.startedAt).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return `${when} · ${fmtDuration(w.durationS)} · ${(w.distance * f).toFixed(2)} ${u} · ${(w.avgSpeed * f).toFixed(1)} ${SPEED_UNIT[u]}`;
+}
+
 /** File name for the CSV, dated in local time: l400-walks-2026-12-09.csv */
 export const csvFileName = (d = new Date()) => `l400-walks-${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}.csv`;
 
 /**
  * The "Past walks" panel in remote.html. Uses textContent only: nothing in a record becomes markup.
- * `els`: { count, list, empty, note, csv, clear }.
+ * `els`: { count, list, empty, note, csv, clear }. Walks are listed in `unit` ('mi' or 'km', or null
+ * for each walk's own unit); the CSV always has the records as saved.
  */
 export class HistoryView {
   constructor({ els, store, doc = document }) {
-    Object.assign(this, { els, store, doc, demo: false });
+    Object.assign(this, { els, store, doc, demo: false, unit: null });
     els.csv.addEventListener('click', () => this.download());
     els.clear.addEventListener('click', () => this.clearAll());
     this.render();
@@ -230,6 +241,13 @@ export class HistoryView {
   /** Show another store: demo walks go to a memory-only one so they never mix with real walks. */
   use(store, { demo = false } = {}) {
     this.store = store; this.demo = demo;
+    this.render();
+  }
+
+  /** List walks in 'mi' or 'km' (null: each in its own unit). */
+  setUnit(unit) {
+    if (unit === this.unit) return;
+    this.unit = unit;
     this.render();
   }
 
@@ -243,8 +261,7 @@ export class HistoryView {
         : "This browser won't let the page save walks (storage is blocked or full). Walks from this visit are kept until you close the page: download the CSV to keep them.";
     els.list.replaceChildren(...walks.slice(0, SHOW_MAX).map(w => {
       const li = this.doc.createElement('li');
-      const when = new Date(w.startedAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-      li.textContent = `${when} · ${fmtDuration(w.durationS)} · ${w.distance.toFixed(2)} ${w.unit} · ${w.avgSpeed.toFixed(1)} ${SPEED_UNIT[w.unit]}`;
+      li.textContent = walkLine(w, this.unit ?? w.unit);
       return li;
     }));
   }
