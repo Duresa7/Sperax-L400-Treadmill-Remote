@@ -374,21 +374,28 @@ export const SIM_PROFILES = Object.freeze({
 });
 
 /**
+ * What a simulated treadmill does with PAUSE (08 02), which isn't verified on the L400 yet:
+ * 'supported' pauses (status 02 02, belt ramps to 0, counters kept, START resumes),
+ * 'ignored' answers "success" but keeps the belt running, 'rejected' answers "not supported".
+ */
+export const SIM_PAUSE = Object.freeze(['supported', 'ignored', 'rejected']);
+
+/**
  * A simulated L400 for demo mode, behaving like the real one in our logs:
  * START needs Request Control first, ~3.5 s countdown, belt starts at its minimum speed,
  * ramps 0.5 units/s, Treadmill Data once a second, STOP ramps down to idle.
  * Pass `profile: SIM_PROFILES.kmh` to simulate a treadmill that reports a km/h range, and
  * `timeScale: 10` to make its elapsed time and distance count 10x faster (the countdown and the speed
- * ramps stay real-time), so a walk timer can be seen to the end in seconds.
+ * ramps stay real-time), so a walk timer can be seen to the end in seconds. `pause` is one of SIM_PAUSE.
  */
 export class SimTreadmill {
   // Timers are wrapped: browsers throw "Illegal invocation" if setInterval is called as a method of another object.
-  constructor({ onCp, onStatus, onData, profile = SIM_PROFILES.l400, timeScale = 1, now = () => Date.now(), timers = {
+  constructor({ onCp, onStatus, onData, profile = SIM_PROFILES.l400, timeScale = 1, pause = 'supported', now = () => Date.now(), timers = {
     setTimeout: (f, ms) => setTimeout(f, ms), clearTimeout: t => clearTimeout(t),
     setInterval: (f, ms) => setInterval(f, ms), clearInterval: t => clearInterval(t),
   } }) {
-    Object.assign(this, { onCp, onStatus, onData, profile, timeScale, now, timers });
-    this.state = 'idle';            // idle | countdown | running | stopping
+    Object.assign(this, { onCp, onStatus, onData, profile, timeScale, pause, now, timers });
+    this.state = 'idle';            // idle | countdown | running | paused | stopping
     this.control = false;
     this.speed = 0;                 // raw: 0.01 mph on the L400
     this.setpoint = 0;
@@ -420,7 +427,15 @@ export class SimTreadmill {
       this.reply(op, 1); this.status(0x04);
       if (this.state === 'idle' || this.state === 'stopping') {
         this.state = 'countdown'; this.cdUntil = this.now() + 3500; this.elapsed = 0; this.dist = 0;
+      } else if (this.state === 'paused') {                    // resume: same countdown, counters kept
+        this.state = 'countdown'; this.cdUntil = this.now() + 3500;
       }
+    } else if (op === OP.STOP_PAUSE && d[1] === STOP_PARAM.PAUSE) {
+      if (this.pause === 'rejected') { this.reply(op, 2); return; }
+      if (this.state !== 'running' && this.state !== 'countdown') { this.reply(op, 4); return; }
+      this.reply(op, 1);
+      if (this.pause === 'ignored') return;                    // says yes, keeps going
+      this.status(0x02, 0x02); this.state = 'paused'; this.setpoint = 0;
     } else if (op === OP.STOP_PAUSE) {
       if (this.state === 'idle') { this.reply(op, 4); return; }
       this.reply(op, 1); this.status(0x02, 0x01); this.state = 'stopping'; this.setpoint = 0;
@@ -441,7 +456,7 @@ export class SimTreadmill {
       const min = this.profile.range.min;
       this.state = 'running'; this.speed = min; this.setpoint = min; this.status(0x05, min & 0xff, min >> 8);
     }
-    if (this.state === 'running' || this.state === 'stopping') {
+    if (this.state === 'running' || this.state === 'stopping' || this.state === 'paused') {
       const d = this.setpoint - this.speed, max = 50 * dt;
       this.speed += Math.max(-max, Math.min(max, d));
       if (this.state === 'stopping' && this.speed <= 0) { this.speed = 0; this.state = 'idle'; this.status(0x01); }
