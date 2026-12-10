@@ -552,6 +552,17 @@ $('dropLink').onclick = dropLink;
 $('demoUnit').onclick = switchDemoTreadmill;
 $('demoPause').onclick = switchDemoPause;
 
+// Desktop: STOP must end above the bottom of the window without scrolling. Its top depends on the header,
+// which wraps onto more rows in narrow windows or with wider fonts, so measure where STOP starts and let the
+// CSS size it from that (--stop-top). Only the header, the window and START decide it, never the readout.
+function fitStop() {
+  const main = document.querySelector('main');
+  const top = main.getBoundingClientRect().top + scrollY + parseFloat(getComputedStyle(main).paddingTop) + $('stop').offsetTop;
+  document.documentElement.style.setProperty('--stop-top', `${Math.round(top)}px`);
+}
+new ResizeObserver(fitStop).observe(document.querySelector('header'));
+addEventListener('resize', fitStop);
+
 if (!navigator.bluetooth) $('connect').disabled = true;
 showButtons();
 renderCalorieSettings();
