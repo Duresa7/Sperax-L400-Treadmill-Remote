@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage, WalkRecorder, fmtDuration, csvFileName } from '../history.js';
+import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage, WalkRecorder, fmtDuration, csvFileName, walkLine } from '../history.js';
 import { Remote, SimTreadmill, cmd } from '../ftms.js';
 import { fakeStorage } from './fake-storage.mjs';
 
@@ -284,4 +284,13 @@ test('durations and CSV file names', () => {
   assert.equal(fmtDuration(605), '10:05');
   assert.equal(fmtDuration(3725), '1:02:05');
   assert.equal(csvFileName(new Date(2026, 0, 5, 23, 59)), 'l400-walks-2026-01-05.csv');
+});
+
+test('a walk is listed in its own unit, or converted to the one shown', () => {
+  const mi = makeRecord({ startedAt: T0, endedAt: T0 + 1800e3, durationS: 1800, distanceM: 1609.344 });   // 1 mi in 30 min
+  const km = makeRecord({ startedAt: T0, endedAt: T0 + 3600e3, durationS: 3600, distanceM: 5000, unit: 'km' });
+  assert.match(walkLine(mi, undefined, 'en-GB'), / · 30:00 · 1\.00 mi · 2\.0 mph$/);
+  assert.match(walkLine(mi, 'km', 'en-GB'), / · 30:00 · 1\.61 km · 3\.2 km\/h$/);
+  assert.match(walkLine(km, 'mi', 'en-GB'), / · 1:00:00 · 3\.11 mi · 3\.1 mph$/);
+  assert.match(walkLine(km, 'furlong', 'en-GB'), / · 5\.00 km · 5\.0 km\/h$/, 'an unknown unit keeps the walk\'s own');
 });
