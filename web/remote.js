@@ -22,8 +22,23 @@ window.addEventListener('storage', e => {         // another tab changed a setti
   presets = readPresets(settings.get('presets'));
 });
 
-/** The unit speeds are shown in. */
-const displayUnit = () => remote?.speedRange.unit ?? 'mph';
+// ---------------- Units: mph or km/h, remembered on this device ----------------
+const UNITS = ['mph', 'km/h'];
+/** The unit picked with the toggle, or null to show the treadmill's own. */
+const unitChoice = () => { const u = settings.get('units'); return UNITS.includes(u) ? u : null; };
+/** The unit speeds are shown in. The treadmill keeps its own: only the display converts. */
+const displayUnit = () => unitChoice() ?? remote?.speedRange.unit ?? 'mph';
+const unitButtons = [...document.querySelectorAll('.units button')];
+function chooseUnit(u) {
+  settings.set('units', u);
+  if ($('settings').open) fillPresetForm();
+  render();
+}
+function renderUnits() {
+  const du = displayUnit();
+  for (const b of unitButtons) b.setAttribute('aria-pressed', String(b.dataset.unit === du));
+  historyView.setUnit(du === 'km/h' ? 'km' : 'mi');
+}
 
 // ---------------- Session history (this device only) ----------------
 const walks = new HistoryStore();                 // localStorage, or memory if the browser blocks it
@@ -351,19 +366,22 @@ function hideKeyConfirm() { keyConfirmUntil = 0; $('keyConfirm').classList.remov
 
 function render() {
   if (keyConfirmUntil && (Date.now() > keyConfirmUntil || !canStart())) hideKeyConfirm();
+  renderUnits();
   renderPresets();
   renderTimer();
+  const du = displayUnit();
+  for (const el of document.querySelectorAll('.unit')) el.textContent = du;
   if (!remote) return;
   const r = remote;
   const txt = mode === 'demo' ? `Demo · ${r.statusText()}` : r.statusText();
   if (mode) setStatus(txt, !r.connected ? (r.lost ? 'bad' : '') : txt.includes('refused') ? '' : 'ok');
-  const range = r.speedRange;
-  $('speed').textContent = r.connected ? fmtMph(r.speedRaw) : '--';
-  $('target').textContent = fmtMph(r.target);
+  const range = r.speedRange, nu = range.unit;
+  $('speed').textContent = r.connected ? fmtSpeed(r.speedRaw, nu, du) : '--';
+  $('target').textContent = fmtSpeed(r.target, nu, du);
   $('time').textContent = fmtTime(r.elapsedS);
-  $('dist').textContent = fmtDistance(r.distanceM, range.unit);
-  for (const el of document.querySelectorAll('.unit')) el.textContent = range.unit;
-  for (const el of document.querySelectorAll('.rangeText')) el.textContent = `${fmtMph(range.min)}–${fmtMph(range.max)}`;
+  $('dist').textContent = fmtDistance(r.distanceM, du);
+  for (const el of document.querySelectorAll('.rangeText')) el.textContent = `${fmtSpeed(range.min, nu, du)}–${fmtSpeed(range.max, nu, du)}`;
+  for (const el of document.querySelectorAll('.nativeRange')) el.textContent = `${fmtMph(range.min)}–${fmtMph(range.max)}`;
   $('rangeWarn').classList.toggle('on', !!mode && range.unusual);
   $('start').disabled = !r.connected || r.running;
   $('start').textContent = r.running ? 'RUNNING' : 'START';
@@ -387,6 +405,7 @@ $('stop').addEventListener('keydown', e => { if (e.key === 'Enter') doStop(); })
 $('start').addEventListener('click', () => remote?.start());      // needs a full tap
 
 for (const [i, b] of presetButtons.entries()) b.addEventListener('click', () => remote?.setTarget(presetTarget(i)));
+for (const b of unitButtons) b.addEventListener('click', () => chooseUnit(b.dataset.unit));
 $('presetEdit').addEventListener('click', editPresets);
 $('timerForm').addEventListener('submit', setTimer);
 $('keyConfirmYes').addEventListener('click', confirmKeyStart);
@@ -430,8 +449,7 @@ $('demoUnit').onclick = switchDemoTreadmill;
 
 if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
 showButtons();
-renderPresets();
-renderTimer();
+render();
 const demoParam = new URLSearchParams(location.search).get('demo');
 if (demoParam !== null) {                                       // remote.html?demo, or ?demo=kmh
   if (demoParam in SIM_PROFILES) demoProfile = demoParam;

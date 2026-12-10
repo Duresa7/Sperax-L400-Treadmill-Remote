@@ -49,6 +49,11 @@ calories) can resize or move it. */
 #stop { background: var(--stop); font-size: 56px; height: 340px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
 #stop .khint { font-size: 17px; font-weight: 600; letter-spacing: .02em; opacity: .9; }
 @media (hover: none) { #stop .khint { display: none; } }   /* touch screens: no keyboard to hint at */
+/* mph / km/h: in the card's corner, so it takes no room of its own. */
+.units { position: absolute; top: 14px; right: 22px; display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.units button { font: inherit; font-size: 14px; font-weight: 700; padding: 8px 14px; border: 0; background: var(--bg); color: var(--dim); cursor: pointer; touch-action: manipulation; }
+.units button[aria-pressed="true"] { background: var(--step); color: var(--btn-text); }
+.units button:focus-visible { outline: 3px solid var(--step); outline-offset: -3px; }
 .presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 10px; margin-bottom: 18px; }
 .preset { font: inherit; font-size: 22px; font-weight: 700; height: 56px; padding: 0 10px; border-radius: 12px; border: 2px solid var(--step); background: var(--card); color: var(--step); cursor: pointer; touch-action: manipulation; font-variant-numeric: tabular-nums; }
 .preset[aria-pressed="true"] { background: var(--step); color: var(--btn-text); }
@@ -114,6 +119,7 @@ select.num { width: auto; }
   .preset { height: 52px; font-size: 20px; }
   /* Tighter on phones, so START still clears the pinned STOP at the top of the page. */
   .card { padding: 18px; }
+  .units { top: 10px; right: 18px; }
   #speed { margin-bottom: 12px; }
   .target, .presets { margin-bottom: 12px; }
 }
