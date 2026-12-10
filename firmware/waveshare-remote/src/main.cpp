@@ -285,6 +285,27 @@ static void adjustSpeed(int dir) {
   else if (running) applyTargetOnRun = true;
 }
 
+// ---------------- Serial commands ----------------
+// Everything waiting on the serial port is read every loop: g=start  s=stop  +  -
+struct SerialCmds {
+  bool stop = false, start = false;
+  int steps = 0;
+};
+static void textByte(uint8_t c, SerialCmds &cmd) {
+  switch (c) {
+    case 's': cmd.stop = true; break;
+    case 'g': cmd.start = true; break;
+    case '+': cmd.steps++; break;
+    case '-': cmd.steps--; break;
+    default: break;
+  }
+}
+static SerialCmds pollSerial() {
+  SerialCmds cmd;
+  for (int budget = 256; budget > 0 && Serial.available() > 0; budget--) textByte((uint8_t)Serial.read(), cmd);
+  return cmd;
+}
+
 // ---------------- Screen ----------------
 static const lv_color_t C_BG = lv_color_hex(0x0f1318), C_PANEL = lv_color_hex(0x1a2029),
                         C_DIM = lv_color_hex(0x8a96a8), C_TEXT = lv_color_hex(0xf1f4f8),
@@ -470,10 +491,10 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
-  int serialCmd = Serial.available() ? Serial.read() : -1;
-  bool stop = reqStop.exchange(false) || serialCmd == 's';
-  bool start = reqStart.exchange(false) || serialCmd == 'g';
-  int steps = reqSteps.exchange(0) + (serialCmd == '+') - (serialCmd == '-');
+  SerialCmds serialCmd = pollSerial();
+  bool stop = reqStop.exchange(false) || serialCmd.stop;
+  bool start = reqStart.exchange(false) || serialCmd.start;
+  int steps = reqSteps.exchange(0) + serialCmd.steps;
 
   if (!connected) {
     // STOP has nothing to talk to yet; a belt lost mid-run is stopped as soon as we reconnect.
