@@ -300,11 +300,15 @@ for (const [id, dir] of [['plus', 1], ['minus', -1]]) {           // tap = one s
   for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, end);
 }
 
-// Space / Esc always STOP, even when another button has focus (Space would otherwise "click" it).
+/** Focus is in a field that uses the arrow keys itself (a number box, a list). */
+const inField = el => !!el?.closest?.('input, select, textarea');
+
+// Space / Esc always STOP, even when another control has focus (Space would otherwise "click" it).
+// The arrow keys change the speed, except in a field, which keeps them.
 for (const type of ['keydown', 'keyup']) {
   window.addEventListener(type, e => {
     if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (type === 'keydown' && !e.repeat) doStop(); }
-    if (type === 'keydown' && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); remote?.adjust(e.key === 'ArrowUp' ? 1 : -1); }
+    if (type === 'keydown' && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !inField(e.target)) { e.preventDefault(); remote?.adjust(e.key === 'ArrowUp' ? 1 : -1); }
   }, true);
 }
 
