@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAUSE_CONFIRM_MS, cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
+import { PAUSE_CONFIRM_MS, SIM_PAUSE, cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -514,3 +514,78 @@ test('a pause made on the treadmill itself keeps the walk open', async () => {
   r.onStatus(bytes('02 01'));              // a later STOP status doesn't end it either: only our STOP does
   assert.equal(r.paused, true);
 });
+
+// A Remote driving a simulated treadmill with the given pause behaviour, already walking at 2.0 mph.
+async function simWalk(t, pause) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  let sim;
+  const sent = [], learned = [];
+  const r = new Remote({ write: async (b, label) => { sent.push(label); sim.write(b); return true; }, onPausePath: p => learned.push(p) });
+  sim = new SimTreadmill({ onCp: b => r.onCp(b), onStatus: b => r.onStatus(b), onData: b => r.onData(b), pause });
+  const run = async ms => { for (let i = 0; i < ms / 50; i++) { t.mock.timers.tick(50); await r.tick(); } };
+  sim.write(cmd.requestControl());
+  await r.onConnected(sim.trainingIdle());
+  r.setTarget(200);
+  await r.start();
+  await run(10000);
+  assert.equal(r.speedRaw, 200);
+  return { r, sim, sent, learned, run };
+}
+
+test('the simulator models every way a treadmill may answer PAUSE', () => {
+  assert.deepEqual(SIM_PAUSE, ['supported', 'ignored', 'rejected']);
+});
+
+test('PAUSE and RESUME against a simulated treadmill that supports pause', async t => {
+  const { r, sim, sent, learned, run } = await simWalk(t, 'supported');
+  const s0 = r.walkS, m0 = r.walkM;
+  await r.pause();
+  await run(500);
+  assert.equal(r.paused, true);
+  assert.deepEqual(learned, ['pause']);
+  await run(6000);
+  assert.equal(r.speedRaw, 0);
+  assert.equal(sim.state, 'paused');
+  assert.equal(sim.trainingIdle(), false);
+  assert.ok(r.walkS >= s0 && r.walkS <= s0 + 1, 'belt time stops while paused');
+  await r.start();
+  await run(10000);
+  assert.equal(r.running, true);
+  assert.equal(r.speedRaw, 200, 'back to the walking speed');
+  assert.ok(r.walkS > s0 + 4 && r.walkM > m0, `the walk carried on: ${r.walkS} s, ${r.walkM} m`);
+  assert.ok(!sent.includes('STOP (pause)'));
+  sim.close();
+});
+
+for (const mode of ['ignored', 'rejected']) {
+  test(`PAUSE against a simulated treadmill that ${mode === 'ignored' ? 'ignores' : 'rejects'} it: STOP, then RESUME continues`, async t => {
+    const { r, sim, sent, learned, run } = await simWalk(t, mode);
+    const s0 = r.walkS;
+    await r.pause();
+    await run(PAUSE_CONFIRM_MS + 500);
+    assert.equal(r.paused, true);
+    assert.deepEqual(learned, ['stop']);
+    assert.deepEqual(sent.slice(-2), ['PAUSE', 'STOP (pause)']);
+    await run(6000);
+    assert.equal(sim.state, 'idle', 'the treadmill really stopped');
+    assert.equal(r.running, false);
+    const s1 = r.walkS;
+    assert.ok(s1 >= s0);
+    await r.start();
+    await run(10000);
+    assert.equal(sent.at(-2), 'START (resume)');
+    assert.equal(r.running, true);
+    assert.equal(r.speedRaw, 200);
+    assert.equal(r.baseS, s1, 'the treadmill restarted its own counters, and the walk kept what came before');
+    assert.ok(r.walkS > s1 + 4, `the walk carried on: ${s1} -> ${r.walkS}`);
+    // The next PAUSE goes straight to STOP: no 3 s wait.
+    await r.pause();
+    assert.equal(sent.at(-1), 'STOP (pause)');
+    assert.equal(r.paused, true);
+    await r.stop();
+    await run(6000);
+    assert.equal(r.paused, false);
+    assert.equal(sim.state, 'idle');
+    sim.close();
+  });
+}
