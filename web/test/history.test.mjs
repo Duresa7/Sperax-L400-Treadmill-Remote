@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeRecord, isRecord, newId, toCsv, CSV_COLUMNS, SCHEMA_VERSION, HistoryStore, STORAGE_KEY, MAX_RECORDS, defaultStorage, WalkRecorder, fmtDuration, csvFileName } from '../history.js';
 import { Remote, SimTreadmill, cmd } from '../ftms.js';
+import { fakeStorage } from './fake-storage.mjs';
 
 const T0 = Date.UTC(2026, 11, 9, 7, 30, 0);   // 2026-12-09T07:30:00Z
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -70,17 +71,6 @@ test('CSV quotes commas and quotes, and defuses spreadsheet formulas', () => {
   assert.ok(toCsv([f]).includes(`,"'=HYPERLINK(""x"")"\r\n`));
 });
 
-// A localStorage stand-in that can be told to fail.
-function fakeStorage(init = {}) {
-  const data = new Map(Object.entries(init));
-  const s = {
-    failGet: false, failSet: false, data,
-    getItem(k) { if (s.failGet) throw new Error('SecurityError'); return data.has(k) ? data.get(k) : null; },
-    setItem(k, v) { if (s.failSet) throw new Error('QuotaExceededError'); data.set(k, String(v)); },
-    removeItem(k) { if (s.failSet) throw new Error('SecurityError'); data.delete(k); },
-  };
-  return s;
-}
 const walk = (i, extra = {}) => makeRecord({ startedAt: T0 + i * 3600e3, endedAt: T0 + i * 3600e3 + 60e3, durationS: 60, distanceM: 50, id: `w${i}`, ...extra });
 
 test('the store saves, updates by id, lists newest first and clears', () => {
