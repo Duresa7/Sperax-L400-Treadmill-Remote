@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Package a built PlatformIO firmware for the browser installer (ESP Web Tools).
+"""Package a built firmware for the browser installer (ESP Web Tools).
 
-Merges bootloader + partitions + boot_app0 + app into one image flashed at 0x0,
+Merges bootloader + partitions (+ boot_app0) + app into one image flashed at 0x0,
 and writes the manifest the install page points at.
 
   python tools/build_web_firmware.py <project_dir> <env> <chip_family> <name> <out_dir>
   e.g. python tools/build_web_firmware.py firmware/waveshare-remote waveshare-5b ESP32-S3 \
            "L400 Remote (Waveshare 5B)" web/firmware
 
-Run `pio run -e <env>` in <project_dir> first.
+A PlatformIO project (it has a platformio.ini): run `pio run -e <env>` in <project_dir> first.
+An ESP-IDF project (firmware/waveshare-idf): run `idf.py build` there first; <env> then only
+names the output files, and the images come from build/flasher_args.json. <project_dir> can
+also be an ESP-IDF build directory (one with a flasher_args.json), e.g.
+firmware/waveshare-idf/build-measure for the measurement build.
 """
 from __future__ import annotations
 
@@ -41,15 +45,8 @@ def esptool_cmd() -> list[str]:
         sys.exit("esptool not found: pip install esptool")
 
 
-def main() -> None:
-    if len(sys.argv) != 6:
-        sys.exit(__doc__)
-    project, env, chip, name, out_dir = sys.argv[1:]
-    if chip not in CHIP_ARG:
-        sys.exit(f"chip_family must be one of {sorted(CHIP_ARG)}")
-    project_dir, out = Path(project).resolve(), Path(out_dir).resolve()
-    out.mkdir(parents=True, exist_ok=True)
-
+def pio_parts(project_dir: Path, env: str, out: Path) -> list[tuple[int, str]]:
+    """(offset, path) of every image of a PlatformIO build, app included."""
     # Written to a file: pio can print other lines (e.g. "git version ...") on stdout.
     meta_path = out / f".{env}.metadata.json"
     subprocess.check_call(
@@ -61,9 +58,41 @@ def main() -> None:
     app = project_dir / ".pio" / "build" / env / "firmware.bin"
     if not app.exists():
         sys.exit(f"{app} missing: run `pio run -e {env}` first")
+    return sorted([(int(i["offset"], 16), i["path"]) for i in images] + [(APP_OFFSET, str(app))])
 
-    parts = [(int(i["offset"], 16), i["path"]) for i in images] + [(APP_OFFSET, str(app))]
-    parts.sort()
+
+def idf_parts(build_dir: Path) -> list[tuple[int, str]]:
+    """(offset, path) of every image of an ESP-IDF build, from the flasher_args.json `idf.py build` writes."""
+    args_path = build_dir / "flasher_args.json"
+    if not args_path.exists():
+        sys.exit(f"{args_path} missing: run `idf.py build` first")
+    files = json.loads(args_path.read_text(encoding="utf-8"))["flash_files"]
+    parts = sorted((int(offset, 16), str(build_dir / path)) for offset, path in files.items())
+    missing = [path for _, path in parts if not Path(path).exists()]
+    if missing:
+        sys.exit(f"missing images: {', '.join(missing)}")
+    return parts
+
+
+def find_parts(project_dir: Path, env: str, out: Path) -> list[tuple[int, str]]:
+    """The images of a PlatformIO project, an ESP-IDF project, or an ESP-IDF build directory."""
+    if (project_dir / "platformio.ini").exists():
+        return pio_parts(project_dir, env, out)
+    if (project_dir / "flasher_args.json").exists():
+        return idf_parts(project_dir)
+    return idf_parts(project_dir / "build")
+
+
+def main() -> None:
+    if len(sys.argv) != 6:
+        sys.exit(__doc__)
+    project, env, chip, name, out_dir = sys.argv[1:]
+    if chip not in CHIP_ARG:
+        sys.exit(f"chip_family must be one of {sorted(CHIP_ARG)}")
+    project_dir, out = Path(project).resolve(), Path(out_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    parts = find_parts(project_dir, env, out)
     bin_name = f"{env}.bin"
     args = esptool_cmd() + ["--chip", CHIP_ARG[chip], "merge-bin", "-o", str(out / bin_name)]
     for off, path in parts:
