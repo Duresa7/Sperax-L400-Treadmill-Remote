@@ -313,9 +313,9 @@ try {
     URL.createObjectURL = b => { URL.createObjectURL = orig; b.text().then(res); return orig.call(URL, b); };
     document.getElementById('historyCsv').click(); })`);
   const rows = csv.trimEnd().split('\r\n');
-  assert.equal(rows[0], 'id,schemaVersion,startedAt,endedAt,durationS,distance,avgSpeed,unit,source,programId');
+  assert.equal(rows[0], 'id,schemaVersion,startedAt,endedAt,durationS,distance,avgSpeed,unit,source,programId,calories');
   assert.equal(rows.length, h.count + 1);
-  assert.match(rows[1], /^[0-9a-f-]{36},1,\d{4}-\d\d-\d\dT[\d:.]+Z,\d{4}-\d\d-\d\dT[\d:.]+Z,\d+,[\d.]+,[\d.]+,mi,browser,$/);
+  assert.match(rows[1], /^[0-9a-f-]{36},1,\d{4}-\d\d-\d\dT[\d:.]+Z,\d{4}-\d\d-\d\dT[\d:.]+Z,\d+,[\d.]+,[\d.]+,mi,browser,,$/, 'no calories while they are off');
 
   await evaluate(`window.confirm = () => true; document.getElementById('historyClear').click()`);
   h = await history();

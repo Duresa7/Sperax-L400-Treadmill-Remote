@@ -2,6 +2,7 @@
 //
 // Records are "sync-ready": a stable uuid, a schema version and ISO 8601 times, so a later
 // version can merge them with other devices without guessing. Nothing here makes network calls.
+import { estimateKcal } from './walk.js';
 
 export const SCHEMA_VERSION = 1;
 const M_PER = { mi: 1609.344, km: 1000 };   // distance unit -> metres
@@ -25,8 +26,9 @@ const round = (x, places) => { const f = 10 ** places; return Math.round(x * f) 
  * Build one walk record.
  * `unit` is 'mi' (distance in miles, avgSpeed in mph) or 'km' (km and km/h).
  * Times are epoch milliseconds; `durationS` is belt time (pauses excluded).
+ * `calories` (an estimate, in kcal) is only included when the user turned it on.
  */
-export function makeRecord({ startedAt, endedAt, durationS, distanceM, unit = 'mi', programId, id = newId() }) {
+export function makeRecord({ startedAt, endedAt, durationS, distanceM, unit = 'mi', programId, calories, id = newId() }) {
   const perUnit = M_PER[unit];
   if (!perUnit) throw new Error(`unknown unit: ${unit}`);
   const dur = Math.max(0, Math.round(durationS));
@@ -43,6 +45,7 @@ export function makeRecord({ startedAt, endedAt, durationS, distanceM, unit = 'm
     source: 'browser',
   };
   if (programId !== undefined && programId !== null) rec.programId = String(programId);
+  if (Number.isFinite(calories)) rec.calories = Math.max(0, Math.round(calories));
   return rec;
 }
 
@@ -50,10 +53,11 @@ export function makeRecord({ startedAt, endedAt, durationS, distanceM, unit = 'm
 export function isRecord(r) {
   return !!r && typeof r === 'object' && typeof r.id === 'string' && r.schemaVersion === SCHEMA_VERSION &&
     typeof r.startedAt === 'string' && typeof r.endedAt === 'string' &&
-    Number.isFinite(r.durationS) && Number.isFinite(r.distance) && Number.isFinite(r.avgSpeed) && Object.hasOwn(M_PER, r.unit);
+    Number.isFinite(r.durationS) && Number.isFinite(r.distance) && Number.isFinite(r.avgSpeed) && Object.hasOwn(M_PER, r.unit) &&
+    (r.calories === undefined || Number.isFinite(r.calories));
 }
 
-export const CSV_COLUMNS = ['id', 'schemaVersion', 'startedAt', 'endedAt', 'durationS', 'distance', 'avgSpeed', 'unit', 'source', 'programId'];
+export const CSV_COLUMNS = ['id', 'schemaVersion', 'startedAt', 'endedAt', 'durationS', 'distance', 'avgSpeed', 'unit', 'source', 'programId', 'calories'];
 
 // RFC 4180 quoting, plus a leading ' on text that a spreadsheet would run as a formula.
 function csvCell(v) {
@@ -148,10 +152,11 @@ export class HistoryStore {
  * - While `paused` is true the walk stays open. Treadmill counters that restart from 0 in between
  *   are added to what came before, so a paused walk is one record.
  * - checkpoint() saves without closing (page hidden); finish() closes (leaving the remote).
+ * - With `kg` set (the user's weight, when "Show calories" is on), records get an estimated `calories`.
  */
 export class WalkRecorder {
-  constructor({ onSave, now = () => Date.now(), unit = 'mi' }) {
-    Object.assign(this, { onSave, now, unit });
+  constructor({ onSave, now = () => Date.now(), unit = 'mi', kg = null }) {
+    Object.assign(this, { onSave, now, unit, kg });
     this.walk = null;
   }
 
@@ -186,7 +191,8 @@ export class WalkRecorder {
     const durationS = s > 0 ? s : (t - w.startedAt) / 1000;
     // Joined a belt that was already running: it started at least durationS ago.
     const startedAt = Math.min(w.startedAt, t - durationS * 1000);
-    return makeRecord({ id: w.id, startedAt, endedAt: t, durationS, distanceM: m, unit: this.unit });
+    const calories = this.kg ? estimateKcal({ distanceM: m, durationS, kg: this.kg }) : undefined;
+    return makeRecord({ id: w.id, startedAt, endedAt: t, durationS, distanceM: m, unit: this.unit, calories });
   }
 
   checkpoint() {
@@ -219,7 +225,8 @@ export const SHOW_MAX = 50;   // the list shows the latest walks; the CSV has al
 export function walkLine(w, unit = w.unit, locale = undefined) {
   const u = Object.hasOwn(M_PER, unit) ? unit : w.unit, f = M_PER[w.unit] / M_PER[u];
   const when = new Date(w.startedAt).toLocaleString(locale, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-  return `${when} · ${fmtDuration(w.durationS)} · ${(w.distance * f).toFixed(2)} ${u} · ${(w.avgSpeed * f).toFixed(1)} ${SPEED_UNIT[u]}`;
+  const kcal = Number.isFinite(w.calories) ? ` · ${w.calories} kcal (estimate)` : '';
+  return `${when} · ${fmtDuration(w.durationS)} · ${(w.distance * f).toFixed(2)} ${u} · ${(w.avgSpeed * f).toFixed(1)} ${SPEED_UNIT[u]}${kcal}`;
 }
 
 /** File name for the CSV, dated in local time: l400-walks-2026-12-09.csv */
