@@ -146,6 +146,145 @@ static void applySpeedRange(const uint8_t *d, size_t n) {
                 rangeUnusual ? " - looks unusual, check the treadmill's display" : "");
 }
 
+// ---------------- Measurement mode ----------------
+// Built only with -DL400_MEASURE=1 (env:waveshare-5b-measure). Prints the same MEASURE lines as the ESP-IDF
+// prototype's main/measure.c (firmware/waveshare-idf), so the two can be compared on the same board; keep the two in
+// step: main/measure.h there lists what each line holds. See docs/firmware-measurements.md. Times are esp_timer's,
+// which starts with the app in both builds. The LVGL-task hooks only record; loop() prints, so printing never delays a
+// frame.
+#ifndef L400_MEASURE
+#define L400_MEASURE 0
+#endif
+#if L400_MEASURE
+#include <esp_heap_caps.h>
+#include <esp_image_format.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#include <inttypes.h>
+
+static const uint32_t MEASURE_STATUS_EVERY_MS = 10000;
+static std::atomic<bool> mUiBuilt{false};
+static std::atomic<uint32_t> mFirstFrameMs{0};  // 0 until the first frame that shows the main screen
+static std::atomic<uint32_t> mTouchUs{0};       // the latest touch-to-display time not printed yet, 0 for none
+// loop() only.
+static uint32_t mBootId = 0;
+static uint32_t mDisplayMs = 0, mBleMs = 0, mFoundMs = 0, mConnectedMs = 0, mConnects = 0, mAppSize = 0;
+static uint32_t mLastStatusMs = 0;
+static bool mFirstStatusPrinted = false;
+// LVGL task only.
+static bool mWasPressed = false, mArmed = false;
+static int64_t mPressUs = 0, mArmedFrom = 0;
+static void (*mFlushOrig)(lv_disp_drv_t *, const lv_area_t *, lv_color_t *) = nullptr;
+static void (*mReadOrig)(lv_indev_drv_t *, lv_indev_data_t *) = nullptr;
+
+static void measurePrefix(const char *event) {
+  Serial.printf("MEASURE build=arduino boot=%08" PRIx32 " event=%s", mBootId, event);
+}
+
+static uint32_t measureAppSize() {
+  const esp_partition_t *part = esp_ota_get_running_partition();
+  if (!part) return 0;
+  const esp_partition_pos_t pos = {part->address, part->size};
+  esp_image_metadata_t meta;
+  return esp_image_get_metadata(&pos, &meta) == ESP_OK ? meta.image_len : 0;
+}
+
+static void measureStatus(uint32_t now) {
+  mLastStatusMs = now;
+  measurePrefix("status");
+  Serial.printf(" t_ms=%" PRIu32 " first_frame_ms=%" PRIu32 " display_ms=%" PRIu32 " ble_ms=%" PRIu32
+                " connected_ms=%" PRIu32 " app_size=%" PRIu32,
+                now, (uint32_t)mFirstFrameMs, mDisplayMs, mBleMs, mConnectedMs, mAppSize);
+  Serial.printf(" internal_free=%u internal_min=%u internal_largest=%u dma_free=%u dma_min=%u psram_free=%u",
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA),
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  Serial.printf(" touch_poll_ms=%d refr_period_ms=%d\n", LV_INDEV_DEF_READ_PERIOD, LV_DISP_DEF_REFR_PERIOD);
+}
+
+static void measureStart() { mBootId = esp_random(); }
+
+// "display" or "ble": when that part of the boot finished.
+static void measureStage(const char *name) {
+  if (name[0] == 'd') {
+    mDisplayMs = millis();
+  } else {
+    mBleMs = millis();
+  }
+}
+
+// The port's flush callback, then: a frame is done when the last area of a refresh has been handed to the panel.
+static void measureFlush(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *map) {
+  bool last = lv_disp_flush_is_last(drv);  // read first: lv_disp_flush_ready() in the port clears it
+  mFlushOrig(drv, area, map);
+  if (!last) return;
+  int64_t now = esp_timer_get_time();
+  if (mUiBuilt && mFirstFrameMs == 0) mFirstFrameMs = now / 1000 > 0 ? (uint32_t)(now / 1000) : 1;
+  if (mArmed) {
+    mArmed = false;
+    int64_t us = now - mArmedFrom;
+    mTouchUs = us > 0 ? (uint32_t)us : 1;
+  }
+}
+
+// The port's touch read, then: note when a press begins.
+static void measureRead(lv_indev_drv_t *drv, lv_indev_data_t *data) {
+  mReadOrig(drv, data);
+  bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+  if (pressed && !mWasPressed) mPressUs = esp_timer_get_time();
+  mWasPressed = pressed;
+}
+
+// A press that changes how a button looks starts a touch-to-display measurement.
+static void measureOnPressed(lv_event_t *) {
+  mArmed = true;
+  mArmedFrom = mPressUs;
+}
+
+// With the LVGL lock held, after lvgl_port_init(): wraps the port's flush and touch read callbacks.
+static void measureHook() {
+  lv_disp_t *disp = lv_disp_get_default();
+  if (disp && disp->driver->flush_cb) {
+    mFlushOrig = disp->driver->flush_cb;
+    disp->driver->flush_cb = measureFlush;
+  }
+  lv_indev_t *indev = lv_indev_get_next(nullptr);
+  if (indev && indev->driver->read_cb) {
+    mReadOrig = indev->driver->read_cb;
+    indev->driver->read_cb = measureRead;
+  }
+}
+
+static void measureFound(uint32_t now) { mFoundMs = now; }
+
+static void measureConnected(uint32_t now) {
+  mConnects++;
+  if (mConnectedMs == 0) mConnectedMs = now;
+  measurePrefix("connect");
+  Serial.printf(" found_ms=%" PRIu32 " connected_ms=%" PRIu32 " connect_ms=%" PRIu32 " count=%" PRIu32 "\n", mFoundMs,
+                now, now - mFoundMs, mConnects);
+  measureStatus(now);
+}
+
+// From loop(): prints what the hooks recorded, and the status line when it is due.
+static void measurePoll(uint32_t now) {
+  uint32_t touch = mTouchUs.exchange(0);
+  if (touch) {
+    measurePrefix("touch");
+    Serial.printf(" touch_us=%" PRIu32 "\n", touch);
+  }
+  if (!mFirstStatusPrinted && mFirstFrameMs != 0) {
+    mFirstStatusPrinted = true;
+    mAppSize = measureAppSize();
+    measureStatus(now);
+  } else if (now - mLastStatusMs >= MEASURE_STATUS_EVERY_MS) {
+    measureStatus(now);
+  }
+}
+#endif  // L400_MEASURE
+
 // ---------------- Scan (in the background) ----------------
 // NimBLE scans in its own task, in 1.5 s windows that loop() restarts. The callback only notes
 // the first SPERAX_L400_ advertiser; loop() then stops the scan and connects. Nothing here
@@ -237,7 +376,15 @@ static bool searchStep(uint32_t now) {
     scan->stop();  // a stopped scan calls no more callbacks, so scanAddr is ours to read
     NimBLEAddress addr = scanAddr;
     scanHit.store(false, std::memory_order_release);
+#if L400_MEASURE
+    measureFound(now);
+    if (connectTreadmill(addr)) {
+      measureConnected(millis());
+      return true;
+    }
+#else
     if (connectTreadmill(addr)) return true;
+#endif
     nextScanMs = millis() + CONNECT_RETRY_MS;
     return false;
   }
@@ -482,6 +629,9 @@ static lv_obj_t *button(int x, int y, int w, int h, lv_color_t c, const char *tx
   lv_obj_t *l = label(b, txt, &lv_font_montserrat_48, lv_color_white());
   lv_obj_center(l);
   lv_obj_add_event_cb(b, cb, LV_EVENT_ALL, user);
+#if L400_MEASURE
+  lv_obj_add_event_cb(b, measureOnPressed, LV_EVENT_PRESSED, nullptr);
+#endif
   if (lblOut) *lblOut = l;
   return b;
 }
@@ -623,17 +773,32 @@ void setup() {
   Serial.begin(115200);
   Serial.println();
   printIdentity();
+#if L400_MEASURE
+  measureStart();
+#endif
 
   Board *board = new Board();
   board->init();
   if (!board->begin()) Serial.println("!! display init failed");
   lvgl_port_init(board->getLCD(), board->getTouch());
   lvgl_port_lock(-1);
+#if L400_MEASURE
+  measureHook();
+#endif
   buildUi();
+#if L400_MEASURE
+  mUiBuilt = true;
+#endif
   lvgl_port_unlock();
+#if L400_MEASURE
+  measureStage("display");
+#endif
 
   NimBLEDevice::init("L400-Remote");
   scanInit();
+#if L400_MEASURE
+  measureStage("ble");
+#endif
 }
 
 void loop() {
@@ -642,6 +807,9 @@ void loop() {
   bool stop = reqStop.exchange(false) || serialCmd.stop;
   bool start = reqStart.exchange(false) || serialCmd.start;
   int steps = reqSteps.exchange(0) + serialCmd.steps;
+#if L400_MEASURE
+  measurePoll(now);
+#endif
 
   if (!connected) {
     // STOP has nothing to talk to yet; a belt lost mid-run is stopped as soon as we reconnect.
