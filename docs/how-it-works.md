@@ -45,6 +45,22 @@ Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
   `product`, `version` and `board` identify the remote. The other fields are there because OpenTouchDeck's hello parser needs them: with them, even released versions parse the reply and report the board as other firmware with product `l400-remote`. [OpenTouchDeck#513](https://github.com/Duresa7/OpenTouchDeck/issues/513) changes what OpenTouchDeck then offers. `elf_sha256` and `running` describe the running build; `sinks`, `recovery` and `layout` are fixed. Other frames get no reply.
 - **Binary never reaches the commands.** Nobody types `0xC0`, so after one, every byte is frame data until the line has been quiet for 500 ms. That includes bytes an OpenTouchDeck deck would read as text. A probe, or any other program's framing, can't send `g` or `s`.
 
+## Presets and the walk timer (browser remote)
+
+[web/walk.js](../web/walk.js) holds the logic, with no DOM or storage, unit-tested in `web/test/walk.test.mjs`. Both only act through the Remote's `setTarget()` and `stop()`, so the range clamp always applies.
+
+- **Presets:** three speeds plus the unit they were typed in, default 1.5 / 2.5 / 3.0 mph. A preset is converted to the treadmill's unit, snapped to its step and clamped to its range (`presetRaw()`), and its button shows the speed it will actually set. A tap works like + / −: sent once the belt moves, or kept for START.
+- **Walk timer:** stops after N minutes (2–600) or N miles/km of belt time or distance, counted from when it's set (from START if it's set before the walk).
+  1. **Warning:** 30 s before the cool-down it shows a banner over the presets and stats and beeps (Web Audio, if allowed). The speed doesn't change. The user can extend (+5 min, or +0.5 mi/km) or cancel.
+  2. **Cool-down:** for the last 60 s (or the distance 60 s takes at the minimum speed), the target drops to the treadmill's minimum. Cancelling or extending now puts the earlier speed back.
+  3. **STOP:** then the normal STOP.
+
+  Distance goals are estimated at the current speed. Phases never go back. A pause holds the timer, and a walk that ends any other way (STOP, link loss) turns it off.
+
+## Settings (browser remote)
+
+[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets` and `timer` (the last timer set). Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
+
 ## Walk history (browser remote)
 
 [web/history.js](../web/history.js) records one entry per walk and keeps it on the device only. It makes no network calls.
@@ -61,7 +77,7 @@ Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
 
 | Path | What |
 |---|---|
-| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
+| `web/` | Browser remote (`remote.html`, `remote.js`), shared logic + simulator (`ftms.js`), presets and walk timer (`walk.js`), settings (`settings.js`), walk history (`history.js`), installer page, unit tests (`test/`), end-to-end test (`e2e/`) |
 | `firmware/waveshare-remote/` | Waveshare ESP32-S3-Touch-LCD-5B (LVGL + ESP32_Display_Panel + NimBLE) |
 | `firmware/esp32-remote/` | Freenove ESP32-WROVER button + LCD1602 remote (NimBLE) |
 | `firmware/waveshare-idf/` | Prototype of the Waveshare remote on ESP-IDF 6.1 + LVGL 9 + NimBLE, with OpenTouchDeck's board code ([issue #11](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/11), [README](../firmware/waveshare-idf/README.md)). Not shipped |
@@ -91,7 +107,7 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it, except `web/HEADERS.md`, which ships in the web bundle. Tags always run. To run it by hand: Actions → CI → Run workflow.
 
-1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP, walk history (list, CSV, Delete all, STOP not moved), and blocked storage. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, Space = STOP, presets, the walk timer, walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
 2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer. The Waveshare job also builds the measurement build (`waveshare-5b-measure`, [firmware-measurements.md](firmware-measurements.md)) and keeps it as the `measure-waveshare-5b` artifact.
 4. **ESP-IDF prototype:** host tests for its remote logic and serial link with sanitizers, cppcheck, then the normal and measurement builds in the `espressif/idf:v6.1` container, packaged as the `prototype-waveshare-idf` artifact. The prototype and measurement images stay out of the bundle and releases.
@@ -102,8 +118,8 @@ To release: `git tag v0.2.0 && git push origin v0.2.0`. The firmware installer a
 
 ## Safety rules for changes
 
-- STOP must stay the biggest, always-visible control and act on touch-down.
+- STOP must stay the biggest, always-visible control and act on touch-down. Its size is fixed. On desktop its column sticks to the top of the screen. On phones it's pinned to the bottom of the screen. Anything new goes inside the readout card as an overlay (like the timer banner and LINK LOST) or below it, never above or on top of STOP.
 - Never send START, or any speed above the device range, without a user action.
 - Keep the clamp to the range the treadmill reports, with 0.6–3.8 mph as the fallback.
-- Demo mode simulates the L400 (`remote.html?demo`) and a 1.0–6.0 km/h treadmill (`remote.html?demo=kmh`, or **Simulate a km/h treadmill**). Test range handling there, never on the belt.
+- Demo mode simulates the L400 (`remote.html?demo`) and a 1.0–6.0 km/h treadmill (`remote.html?demo=kmh`, or **Simulate a km/h treadmill**). Test range handling there, never on the belt. Add `&fast` to make the simulated time and distance count 10× faster (the countdown and speed ramps stay real-time), to see the walk timer to the end in seconds.
 - Test with nobody on the belt and the power switch within reach.
