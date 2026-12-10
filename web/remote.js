@@ -192,6 +192,7 @@ function startDemo() {
   s.write(cmd.requestControl());
   setTimeout(() => { if (sim === s) demoConnect(); }, 300);
   showButtons();
+  render();
 }
 function switchDemoTreadmill() {
   if (mode !== 'demo') return;
@@ -228,6 +229,7 @@ function showButtons() {
   $('demo').hidden = !!mode;
   $('disconnect').hidden = !mode;
   $('disconnect').textContent = mode === 'demo' ? 'Exit demo' : 'Disconnect';
+  $('nobt').classList.toggle('on', !navigator.bluetooth && mode !== 'demo');
   $('demoTools').classList.toggle('on', mode === 'demo');
   $('demoUnit').textContent = demoProfile === 'kmh' ? 'the L400 (mph)' : 'km/h treadmill';
   $('demoPause').textContent = demoPause === 'supported' ? 'pause ignored' : 'pause supported';
@@ -550,7 +552,7 @@ $('dropLink').onclick = dropLink;
 $('demoUnit').onclick = switchDemoTreadmill;
 $('demoPause').onclick = switchDemoPause;
 
-if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
+if (!navigator.bluetooth) $('connect').disabled = true;
 showButtons();
 renderCalorieSettings();
 render();
