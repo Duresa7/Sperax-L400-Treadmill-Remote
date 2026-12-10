@@ -126,6 +126,17 @@ try {
     saved: (() => { try { return JSON.parse(localStorage.getItem('l400.settings.v1'))?.presets ?? null; } catch { return 'blocked'; } })() })`));
   const savePresets = values => evaluate(`(() => { ${JSON.stringify(values)}.forEach((v, i) => { document.getElementById('preset' + i).value = v; });
     document.getElementById('presetForm').requestSubmit(); })()`);
+  const timerUi = async () => JSON.parse(await evaluate(`JSON.stringify({
+    banner: document.getElementById('timerBanner').classList.contains('on'),
+    title: document.getElementById('timerBannerTitle').textContent,
+    left: document.getElementById('timerBannerLeft').textContent,
+    extend: document.getElementById('timerExtend').textContent,
+    on: !document.getElementById('timerOn').hidden,
+    text: document.getElementById('timerText').textContent,
+    note: document.getElementById('timerNote').textContent,
+    distUnit: document.querySelector('#timerUnit option[value=dist]').textContent })`));
+  const setTimer = (n, unit = 'min') => evaluate(`(() => { document.getElementById('timerN').value = '${n}';
+    document.getElementById('timerUnit').value = '${unit}'; document.getElementById('timerForm').requestSubmit(); })()`);
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   // STOP is where it was (`ref`), fully on screen, and on top: nothing covers its centre or its corners.
   const stopClear = async (label, ref) => {
@@ -246,6 +257,53 @@ try {
   assert.match(h.note, /Kept in this browser only/);
   assert.equal(h.count, 0);
 
+  // ---- Walk timer, on a demo whose clock runs 10x: warning, +5 min, cancel, then cool-down at the minimum and STOP ----
+  await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo&fast` : `${base}/remote.html?demo&fast` });
+  await waitFor('fast demo connected', s => s.status === 'Demo · Connected', 5000);
+  const stopFast = await stopClear('fast demo connected');
+  let tm = await timerUi();
+  assert.equal(tm.distUnit, 'miles');
+  await setTimer('1');
+  assert.match((await timerUi()).note, /Enter 2 to 600 minutes/, 'under 2 minutes is refused');
+  await setTimer('2');
+  assert.match((await timerUi()).text, /^Stops 2 min after START$/);
+  await tap('.preset[data-preset="1"]');                         // 2.0 (the presets edited above)
+  await waitFor('preset target', s => s.target === '2.0', 2000);
+  await tap('#start');
+  await waitFor('running at the preset', s => s.running && s.speed >= 2, 12000);
+  tm = await waitFor('timer warning', x => x.banner, 8000, timerUi);
+  assert.match(tm.title, /Cool-down soon/);
+  assert.match(tm.left, /Slowing to 0\.6 mph in \d:\d\d, then STOP/);
+  assert.equal((await ui()).target, '2.0', 'the warning changes nothing on the belt');
+  await stopClear('timer warning shown', stopFast);
+  await evaluate(`document.getElementById('timerExtend').click()`);   // +5 min
+  tm = await timerUi();
+  assert.equal(tm.banner, false, '+5 min hides the warning');
+  assert.match(tm.text, /^Stops at (\d+):\d\d · ([5-6]):\d\d left$/);
+  await evaluate(`document.getElementById('timerCancel').click()`);
+  assert.equal((await timerUi()).on, false, 'Cancel timer turns it off');
+
+  await setTimer('2');                                           // counts from now
+  tm = await waitFor('timer warning again', x => x.banner && /soon/.test(x.title), 8000, timerUi);
+  tm = await waitFor('cool-down', x => /Cooling down/.test(x.title), 8000, timerUi);
+  assert.match(tm.left, /^The belt stops in \d:\d\d\.$/);
+  await waitFor('target drops to the minimum', s => s.target === '0.6' && s.running, 2000);
+  await stopClear('cool-down', stopFast);
+  // Phone width with the banner up: STOP pinned, uncovered, and the banner on screen.
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await sleep(150);
+  await stopClear('phone width, cool-down banner');
+  const banner = await rect('#timerBanner');
+  assert.ok(banner.top >= 0 && banner.bottom <= (await rect('#stop')).top, `banner off screen or under STOP at phone width: ${JSON.stringify(banner)}`);
+  await send('Emulation.clearDeviceMetricsOverride');
+  await waitFor('belt at the minimum for the cool-down', s => s.speed <= 0.6 && s.running, 6000);
+  await waitFor('timer sent STOP', s => !s.running, 9000);
+  tm = await timerUi();
+  assert.equal(tm.on, false);
+  assert.equal(tm.banner, false);
+  assert.match(tm.note, /The walk timer stopped the belt at \d+:\d\d\./);
+  await tap('#disconnect');
+
   // A treadmill reporting 1.0-6.0: km/h, a visible warning, and + stops at 6.0.
   await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo=kmh` : `${base}/remote.html?demo=kmh` });
   const kmh = await waitFor('km/h demo connected', s => s.status === 'Demo · Connected', 5000);
@@ -253,6 +311,7 @@ try {
   assert.equal(kmh.target, '1.0', 'target starts at the reported minimum');
   assert.match(kmh.dist, / km$/);
   assert.equal(kmh.rangeWarn, true, 'unusual range warning is shown');
+  assert.equal((await timerUi()).distUnit, 'km', 'a km/h treadmill times distance in km');
   // The presets saved on the L400 page carry over, converted to km/h and clamped to 1.0-6.0.
   await waitFor('saved presets in km/h', x => x.labels.join() === '1.9,3.2,6.0', 2000, presets);
   await evaluate(`document.getElementById('presetReset').click()`);
