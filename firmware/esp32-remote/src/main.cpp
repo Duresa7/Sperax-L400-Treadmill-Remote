@@ -398,7 +398,7 @@ static void sendHello(uint8_t seq) {
   esp_app_get_elf_sha256(sha, sizeof sha);
   const esp_partition_t *part = esp_ota_get_running_partition();
   uint8_t body[6 + MAX_JSON + 2];
-  int n = snprintf((char *)body + 6, MAX_JSON,
+  int n = snprintf(reinterpret_cast<char *>(body + 6), MAX_JSON,
                    "{\"m\":\"hello\",\"ok\":true,\"product\":\"l400-remote\",\"proto\":1,\"version\":\"%s\","
                    "\"board\":\"%s\",\"elf_sha256\":\"%s\",\"running\":\"%s\",\"sinks\":[],\"recovery\":false,"
                    "\"layout\":\"none\"}",
