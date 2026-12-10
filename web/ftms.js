@@ -3,6 +3,7 @@
 // Mirrors firmware/waveshare-remote/src/main.cpp (verified on the real belt 2026-12-07):
 //   Request Control 00 once after connecting (the L400 answers "failed" but needs it),
 //   START 07, STOP 08 01, SET SPEED 02 <u16 LE, 0.01 mph>.
+// PAUSE 08 02 is the FTMS spec's and NOT yet verified on the L400: Remote.pause() falls back to STOP.
 // Nothing in here touches Bluetooth directly, so it runs unchanged in tests and demo mode.
 
 export const NAME_PREFIX = 'SPERAX_L400';
@@ -16,13 +17,17 @@ export const RAW_STEP = 10;  // 0.1 mph
 export const DEFAULT_RANGE = Object.freeze({ min: RAW_MIN, max: RAW_MAX, step: RAW_STEP });
 
 export const OP = { REQUEST_CONTROL: 0x00, SET_SPEED: 0x02, START: 0x07, STOP_PAUSE: 0x08 };
+export const STOP_PARAM = { STOP: 0x01, PAUSE: 0x02 };   // the byte after 08
+/** How long PAUSE (08 02) gets to slow the belt before the remote sends STOP instead. */
+export const PAUSE_CONFIRM_MS = 3000;
 export const OP_NAME = { 0x00: 'REQUEST CONTROL', 0x02: 'SPEED', 0x07: 'START', 0x08: 'STOP' };
 export const RESULT = { 1: 'success', 2: 'not supported', 3: 'invalid parameter', 4: 'operation failed', 5: 'control not permitted' };
 
 export const cmd = {
   requestControl: () => Uint8Array.of(OP.REQUEST_CONTROL),
   start: () => Uint8Array.of(OP.START),
-  stop: () => Uint8Array.of(OP.STOP_PAUSE, 0x01),
+  stop: () => Uint8Array.of(OP.STOP_PAUSE, STOP_PARAM.STOP),
+  pause: () => Uint8Array.of(OP.STOP_PAUSE, STOP_PARAM.PAUSE),
   speed: raw => Uint8Array.of(OP.SET_SPEED, raw & 0xff, (raw >> 8) & 0xff),
 };
 
@@ -106,12 +111,15 @@ export function parseCpReply(bytes) {
  * The remote's state machine, identical in behaviour to the ESP32 firmware.
  * `write(bytes, label)` sends to the Control Point and resolves true/false.
  * Call tick() regularly (every ~50-100 ms).
+ * `onPausePath(path)` is called when PAUSE finds out how this treadmill pauses ('pause' or 'stop'),
+ * so the page can remember it; set `pausePath` from that memory after connecting.
  */
 export class Remote {
-  constructor({ write, now = () => Date.now(), log = () => {} }) {
+  constructor({ write, now = () => Date.now(), log = () => {}, onPausePath = () => {} }) {
     this.write = write;
     this.now = now;
     this.log = log;
+    this.onPausePath = onPausePath;
     this.connected = false;
     this.running = false;          // belt started (confirmed by the treadmill)
     this.lost = false;             // link dropped while the belt was running
@@ -126,7 +134,18 @@ export class Remote {
     this.lastSend = -1e9;
     this.devTarget = null;         // target reported by the treadmill (status 0x05)
     this.refused = null;           // { op, code, at } last command the treadmill refused
+    this.paused = false;           // PAUSE: the belt is stopped but the walk stays open for RESUME
+    this.pausing = null;           // { at, speed, target } while waiting for 08 02 to slow the belt
+    this.pausePath = null;         // how this treadmill pauses: 'pause' (08 02) or 'stop' (08 01); null = not tried
+    this.baseS = 0;                // belt seconds and metres from before the treadmill restarted
+    this.baseM = 0;                //   its counters (a pause done with STOP)
+    this.spansPause = false;       // this walk has been paused: counters that restart are added up
+    this.sent08 = [];              // STOP / PAUSE sent and not yet answered, oldest first: { param, at }
   }
+
+  /** The walk's belt seconds and metres. They keep counting across a pause, even if the treadmill restarts its own. */
+  get walkS() { return this.baseS + this.elapsedS; }
+  get walkM() { return this.baseM + this.distanceM; }
 
   /**
    * Use the range the treadmill reports (parseSpeedRange() of 0x2AD4, or null if the read
@@ -146,7 +165,9 @@ export class Remote {
   /** After subscribing + Request Control. `trainingIdle`: Training Status byte 1 === 0x01. */
   async onConnected(trainingIdle) {
     this.connected = true;
+    this.sent08 = [];
     this.running = !trainingIdle;
+    if (this.running) this.paused = false;   // can't tell a paused belt from a moving one: assume it moves
     if (this.lost) {
       this.log('reconnected after losing the link mid-run: sending STOP');
       this.lost = false;
@@ -157,15 +178,27 @@ export class Remote {
   onDisconnected() {
     if (!this.connected) return;
     this.connected = false;
+    this.pausing = null;           // a pause in flight: the belt may still run, so it counts as running
+    this.sent08 = [];
     if (this.running) this.lost = true;
   }
 
   onCp(bytes) {
     const r = parseCpReply(bytes);
     if (!r) return;
-    if (r.op === OP.STOP_PAUSE && r.result === 4) this.running = false;   // STOP rejected = already stopped
-    if (r.op === OP.START) this.running = r.result === 1;                 // START confirmed (or refused)
-    if (r.result !== 1 && r.op !== OP.REQUEST_CONTROL && !(r.op === OP.STOP_PAUSE && r.result === 4)) {
+    if (r.op === OP.STOP_PAUSE) {
+      // Replies come in order: match this one to the oldest STOP / PAUSE still waiting (5 s at most).
+      while (this.sent08.length && this.now() - this.sent08[0].at > 5000) this.sent08.shift();
+      if (this.sent08.shift()?.param === STOP_PARAM.PAUSE) { this.onPauseReply(r.result); return; }
+      if (r.result === 4) this.running = false;                           // STOP rejected = already stopped
+      else if (r.result !== 1) this.refused = { op: r.op, code: r.result, at: this.now() };
+      return;
+    }
+    if (r.op === OP.START) {                                              // START confirmed (or refused)
+      this.running = r.result === 1;
+      if (this.running) this.paused = false;
+    }
+    if (r.result !== 1 && r.op !== OP.REQUEST_CONTROL) {
       this.refused = { op: r.op, code: r.result, at: this.now() };
     }
   }
@@ -173,7 +206,11 @@ export class Remote {
   onStatus(bytes) {
     const d = u8(bytes);
     if (!d.length) return;
-    if (d[0] === 0x04) this.running = true;
+    if (d[0] === 0x02 && this.pausing) this.confirmPause();               // stopped or paused: PAUSE worked
+    else if (d[0] === 0x02 && d[1] === 0x02 && this.running && !this.paused) {
+      this.paused = this.spansPause = true;                               // paused on the treadmill itself: keep the walk
+    }
+    if (d[0] === 0x04) { this.running = true; this.paused = false; }
     if (d[0] === 0x01 || d[0] === 0x02 || d[0] === 0x03) this.running = false;
     if (d[0] === 0x05 && d.length >= 3) this.devTarget = d[1] | (d[2] << 8);
   }
@@ -181,25 +218,94 @@ export class Remote {
   onData(bytes) {
     const p = parseTreadmillData(bytes);
     if (!p) return;
+    // After a pause the treadmill may count from 0 again (it does after a STOP): add up what came before.
+    if (this.spansPause && p.elapsedS !== undefined && p.elapsedS < this.elapsedS) this.baseS += this.elapsedS;
+    if (this.spansPause && p.distanceM !== undefined && p.distanceM < this.distanceM) this.baseM += this.distanceM;
     if (p.speedRaw !== undefined) this.speedRaw = p.speedRaw;
     if (p.distanceM !== undefined) this.distanceM = p.distanceM;
     if (p.elapsedS !== undefined) this.elapsedS = p.elapsedS;
+    // PAUSE worked if the belt slows below what it was doing (or heading for) by more than a step.
+    if (this.pausing && p.speedRaw !== undefined && p.speedRaw < Math.min(this.pausing.speed, this.pausing.target) - this.speedRange.step) {
+      this.confirmPause();
+    }
   }
 
+  /** START, or RESUME after a pause: the walk then carries on with its time and distance. */
   async start() {
     if (!this.connected || this.running) return false;
-    const ok = await this.write(cmd.start(), 'START');
+    const resume = this.paused;
+    const ok = await this.write(cmd.start(), resume ? 'START (resume)' : 'START');
     if (ok) {                       // running is set when the treadmill confirms
-      this.speedRaw = 0; this.elapsedS = 0; this.distanceM = 0;
-      this.applyOnRun = this.target !== this.speedRange.min;
+      if (!resume) {
+        this.speedRaw = 0; this.elapsedS = 0; this.distanceM = 0;
+        this.baseS = 0; this.baseM = 0; this.spansPause = false;
+      }
+      this.applyOnRun = this.target !== this.speedRange.min;   // back to the walking speed once the belt moves
     }
     return ok;
   }
 
+  /** STOP always ends the walk, paused or not. */
   async stop() {
     this.dirty = this.applyOnRun = false;
+    this.paused = false;
+    this.pausing = null;
     if (!this.connected) return false;
-    return this.write(cmd.stop(), 'STOP');
+    return this.send08(STOP_PARAM.STOP, 'STOP');
+  }
+
+  /**
+   * PAUSE: stop the belt but keep the walk open, so START (RESUME) continues it.
+   * Sends 08 02. If the treadmill refuses it, or the belt hasn't slowed within PAUSE_CONFIRM_MS
+   * (per Treadmill Data or a "stopped/paused" status), it sends STOP 08 01 instead and still keeps
+   * the walk. Once a way has worked (pausePath), it's used straight away.
+   */
+  async pause() {
+    if (!this.connected || !this.running || this.paused || this.pausing) return false;
+    this.dirty = this.applyOnRun = false;
+    this.spansPause = true;
+    if (this.pausePath === 'stop') return this.pauseByStop();
+    this.pausing = { at: this.now(), speed: this.speedRaw, target: this.target };
+    const ok = await this.send08(STOP_PARAM.PAUSE, 'PAUSE');
+    if (!ok && this.pausing) this.pausing = null;   // not sent: still running, PAUSE can be pressed again
+    return ok;
+  }
+
+  async send08(param, label) {
+    const e = { param, at: this.now() };
+    this.sent08.push(e);
+    const ok = await this.write(param === STOP_PARAM.PAUSE ? cmd.pause() : cmd.stop(), label);
+    if (!ok) this.sent08 = this.sent08.filter(x => x !== e);   // no reply will come
+    return ok;
+  }
+
+  onPauseReply(result) {
+    if (!this.pausing) return;                     // STOP was pressed meanwhile
+    if (result !== 1) {
+      this.log(`PAUSE refused (0x${result.toString(16).padStart(2, '0')}): sending STOP instead, the walk stays open`);
+      this.pauseByStop();
+    }                                              // accepted: wait for the belt to slow (onData / onStatus / tick)
+  }
+
+  confirmPause() {
+    this.pausing = null;
+    this.paused = true;
+    this.learn('pause');
+  }
+
+  /** The fallback: STOP, keeping the walk open. */
+  pauseByStop() {
+    this.pausing = null;
+    this.paused = true;
+    this.learn('stop');
+    return this.send08(STOP_PARAM.STOP, 'STOP (pause)');
+  }
+
+  learn(path) {
+    if (this.pausePath === path) return;
+    this.pausePath = path;
+    this.log(`pause: this treadmill ${path === 'pause' ? 'pauses with 08 02' : 'needs STOP (08 01)'}`);
+    this.onPausePath(path);
   }
 
   /**
@@ -211,8 +317,9 @@ export class Remote {
     if (t === this.target) return false;   // already there (or at the limit): nothing to send
     this.target = t;
     this.lastUser = this.now();
-    if (this.running && this.speedRaw >= this.speedRange.min) this.dirty = true;   // belt moving: send
-    else if (this.running) this.applyOnRun = true;                      // countdown: apply once it moves
+    if (!this.running || this.paused || this.pausing) return true;      // sent on START / RESUME
+    if (this.speedRaw >= this.speedRange.min) this.dirty = true;        // belt moving: send
+    else this.applyOnRun = true;                                        // countdown: apply once it moves
     return true;
   }
 
@@ -222,6 +329,10 @@ export class Remote {
   async tick() {
     if (!this.connected) return;
     const t = this.now();
+    if (this.pausing && t - this.pausing.at > PAUSE_CONFIRM_MS) {
+      this.log('PAUSE: the belt kept moving: sending STOP instead, the walk stays open');
+      await this.pauseByStop();
+    }
     // Adopt the treadmill's own target, but never while our own change is in flight.
     if (this.devTarget !== null) {
       const v = this.devTarget; this.devTarget = null;
@@ -246,6 +357,8 @@ export class Remote {
     if (this.refused && this.now() - this.refused.at < 6000) {
       return `Treadmill refused ${OP_NAME[this.refused.op] || 'command'} (0x${this.refused.code.toString(16).padStart(2, '0')})`;
     }
+    if (this.pausing) return 'Connected - pausing';
+    if (this.paused) return 'Connected - paused';
     return this.running ? 'Connected - running' : 'Connected';
   }
 }

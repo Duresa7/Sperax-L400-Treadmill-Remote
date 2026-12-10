@@ -1,7 +1,7 @@
 // Run: node --test web/test/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
+import { PAUSE_CONFIRM_MS, cmd, parseTreadmillData, parseCpReply, parseSpeedRange, describeSpeedRange, fmtMph, fmtMiles, fmtKm, fmtDistance, fmtTime, fmtSpeed, speedIn, rawFrom, snapRaw, Remote, SimTreadmill, SIM_PROFILES, RAW_MAX } from '../ftms.js';
 
 const bytes = s => Uint8Array.from(s.trim().split(/\s+/).map(x => parseInt(x, 16)));
 
@@ -16,6 +16,7 @@ test('command bytes match the verified L400 sequence', () => {
   assert.deepEqual([...cmd.requestControl()], [0x00]);
   assert.deepEqual([...cmd.start()], [0x07]);
   assert.deepEqual([...cmd.stop()], [0x08, 0x01]);
+  assert.deepEqual([...cmd.pause()], [0x08, 0x02]);   // FTMS spec; not yet verified on the L400
   assert.deepEqual([...cmd.speed(300)], [0x02, 0x2c, 0x01]);
 });
 
@@ -329,4 +330,187 @@ test('timeScale makes the simulated time and distance count faster', async t => 
   assert.ok(r.elapsedS - s0 >= 40 && r.elapsedS - s0 <= 60, `5 s at 10x: ${r.elapsedS - s0} belt seconds`);
   assert.ok(r.distanceM >= 10, `distance counts 10x too: ${r.distanceM} m`);   // 0.6 mph for ~50 s
   sim.close();
+});
+
+// ---------------- PAUSE / RESUME ----------------
+
+// Connected, belt running at 2.5 mph, 100 s and 500 m into the walk.
+async function walking() {
+  const h = harness();
+  h.learned = [];
+  h.r.onPausePath = p => h.learned.push(p);
+  await h.r.onConnected(false);
+  h.r.target = 250;
+  h.r.onData(bytes('86 04 fa 00 fa 00 f4 01 00 00 00 ff ff ff 64 00'));
+  return h;
+}
+
+test('PAUSE sends 08 02, and a "paused" status confirms it', async () => {
+  const { r, sent, learned } = await walking();
+  assert.equal(await r.pause(), true);
+  assert.deepEqual(sent, ['PAUSE']);
+  assert.ok(r.pausing);
+  assert.equal(r.statusText(), 'Connected - pausing');
+  r.onCp(bytes('80 08 01'));
+  assert.ok(r.pausing, 'accepted, but not paused until the belt stops');
+  r.onStatus(bytes('02 02'));
+  assert.equal(r.paused, true);
+  assert.equal(r.running, false);
+  assert.equal(r.pausing, null);
+  assert.equal(r.statusText(), 'Connected - paused');
+  assert.deepEqual(learned, ['pause']);
+  assert.deepEqual(sent, ['PAUSE'], 'no STOP');
+});
+
+test('the belt slowing down also confirms a PAUSE', async () => {
+  const { r, sent, learned } = await walking();
+  await r.pause();
+  r.onCp(bytes('80 08 01'));
+  r.onData(bytes('86 04 f5 00'));          // 2.45: within a step of 2.5, could be noise
+  assert.ok(r.pausing);
+  r.onData(bytes('86 04 dc 00'));          // 2.2: slowing
+  assert.equal(r.paused, true);
+  assert.deepEqual(learned, ['pause']);
+  assert.deepEqual(sent, ['PAUSE']);
+});
+
+test('a refused PAUSE sends STOP instead and keeps the walk open', async () => {
+  const { r, sent, learned } = await walking();
+  await r.pause();
+  r.onCp(bytes('80 08 02'));               // not supported
+  await r.tick();
+  assert.deepEqual(sent, ['PAUSE', 'STOP (pause)']);
+  assert.equal(r.paused, true);
+  assert.deepEqual(learned, ['stop']);
+  assert.equal(r.refused, null, 'no "refused" message: the fallback handled it');
+  r.onCp(bytes('80 08 01'));
+  r.onStatus(bytes('02 01'));
+  assert.equal(r.running, false);
+  assert.equal(r.paused, true, 'the walk stays open');
+  assert.equal(r.statusText(), 'Connected - paused');
+});
+
+test('a PAUSE the belt ignores falls back to STOP after PAUSE_CONFIRM_MS', async () => {
+  const { r, sent, learned, advance } = await walking();
+  await r.pause();
+  r.onCp(bytes('80 08 01'));               // "ok", but...
+  r.onData(bytes('86 04 fa 00'));          // ...still at 2.5
+  advance(PAUSE_CONFIRM_MS - 100); await r.tick();
+  assert.deepEqual(sent, ['PAUSE']);
+  advance(200); await r.tick();
+  assert.deepEqual(sent, ['PAUSE', 'STOP (pause)']);
+  assert.equal(r.paused, true);
+  assert.deepEqual(learned, ['stop']);
+});
+
+test('once a treadmill is known to need STOP, PAUSE sends it at once', async () => {
+  const { r, sent, learned } = await walking();
+  r.pausePath = 'stop';
+  await r.pause();
+  assert.deepEqual(sent, ['STOP (pause)']);
+  assert.equal(r.paused, true);
+  assert.deepEqual(learned, [], 'nothing new learned');
+});
+
+test('RESUME continues the walk, adding up counters the treadmill restarts', async () => {
+  const { r, sent, advance } = await walking();
+  r.pausePath = 'stop';
+  await r.pause();
+  r.onCp(bytes('80 08 01')); r.onStatus(bytes('02 01'));
+  r.onData(bytes('86 04 00 00 00 00 f8 01 00 00 00 ff ff ff 64 00'));   // ramped down: 504 m, 100 s
+  assert.equal(await r.start(), true);
+  assert.equal(sent.at(-1), 'START (resume)');
+  assert.equal(r.walkS, 100, 'not reset by RESUME');
+  r.onData(bytes('86 04 00 00 00 00 f8 01 00 00 00 ff ff ff 64 00'));   // late packet from before
+  r.onCp(bytes('80 07 01')); r.onStatus(bytes('04'));
+  assert.equal(r.running, true);
+  assert.equal(r.paused, false);
+  r.onData(bytes('86 04 00 00 00 00 00 00 00 00 00 ff ff ff 00 00'));   // the treadmill counts from 0 again
+  assert.deepEqual([r.walkS, r.walkM], [100, 504]);
+  r.onData(bytes('86 04 3c 00 3c 00 0a 00 00 00 00 ff ff ff 05 00'));   // 0.6 mph, 10 m, 5 s
+  assert.deepEqual([r.walkS, r.walkM], [105, 514]);
+  advance(1000); await r.tick();
+  assert.equal(sent.at(-1), 'SPEED 2.5', 'back to the walking speed once the belt moves');
+});
+
+test('a treadmill that keeps its counters through a pause is not double-counted', async () => {
+  const { r } = await walking();
+  await r.pause();
+  r.onStatus(bytes('02 02'));
+  await r.start();
+  r.onCp(bytes('80 07 01'));
+  r.onData(bytes('86 04 3c 00 3c 00 fa 01 00 00 00 ff ff ff 65 00'));   // 506 m, 101 s: carried on
+  assert.deepEqual([r.walkS, r.walkM], [101, 506]);
+});
+
+test('a START after STOP is a new walk', async () => {
+  const { r } = await walking();
+  await r.pause();
+  r.onStatus(bytes('02 02'));
+  await r.stop();
+  assert.equal(r.paused, false, 'STOP ends a paused walk');
+  r.onCp(bytes('80 08 01')); r.onStatus(bytes('01'));
+  await r.start();
+  assert.deepEqual([r.walkS, r.walkM], [0, 0]);
+  assert.equal(r.spansPause, false);
+});
+
+test('speed changes while paused wait for RESUME', async () => {
+  const { r, sent, advance } = await walking();
+  await r.pause();
+  r.onStatus(bytes('02 02'));
+  r.onData(bytes('86 04 00 00'));
+  r.adjust(+1);
+  advance(1000); await r.tick();
+  assert.deepEqual(sent, ['PAUSE']);
+  assert.equal(r.target, 260);
+  await r.start();
+  r.onCp(bytes('80 07 01'));
+  r.onData(bytes('86 04 3c 00'));
+  advance(1000); await r.tick();
+  assert.equal(sent.at(-1), 'SPEED 2.6');
+});
+
+test('nothing is sent while a PAUSE is in flight', async () => {
+  const { r, sent, advance } = await walking();
+  await r.pause();
+  r.adjust(+1);
+  advance(500); await r.tick();
+  assert.deepEqual(sent, ['PAUSE']);
+  assert.equal(await r.pause(), false, 'a second PAUSE is ignored');
+  assert.equal(await r.start(), false, 'START waits for the pause to finish');
+});
+
+test('replies are matched to what they answer: STOP during a PAUSE wins', async () => {
+  const { r, sent, advance } = await walking();
+  await r.pause();
+  await r.stop();                          // pressed straight after
+  r.onCp(bytes('80 08 04'));               // the PAUSE's reply: "failed"
+  assert.equal(r.running, true, 'not taken as "STOP: already stopped"');
+  assert.equal(r.paused, false);
+  advance(PAUSE_CONFIRM_MS + 100); await r.tick();
+  assert.deepEqual(sent, ['PAUSE', 'STOP'], 'no fallback STOP: the walk was ended');
+  r.onCp(bytes('80 08 01'));               // the STOP's reply
+  r.onStatus(bytes('02 01'));
+  assert.equal(r.running, false);
+  assert.equal(r.refused, null);
+});
+
+test('losing the link during a PAUSE sends STOP on reconnect and ends the walk', async () => {
+  const { r, sent } = await walking();
+  await r.pause();
+  r.onDisconnected();
+  assert.equal(r.lost, true, 'the belt may still be running');
+  await r.onConnected(false);
+  assert.deepEqual(sent, ['PAUSE', 'STOP']);
+  assert.equal(r.paused, false);
+});
+
+test('a pause made on the treadmill itself keeps the walk open', async () => {
+  const { r } = await walking();
+  r.onStatus(bytes('02 02'));
+  assert.equal(r.paused, true);
+  assert.equal(r.running, false);
+  r.onStatus(bytes('02 01'));              // a later STOP status doesn't end it either: only our STOP does
+  assert.equal(r.paused, true);
 });
