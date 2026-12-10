@@ -21,6 +21,8 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <atomic>
+#include <esp_app_desc.h>
+#include <esp_ota_ops.h>
 
 #ifndef USE_LCD
 #define USE_LCD 1
@@ -347,9 +349,130 @@ static void textByte(uint8_t c, SerialCmds &cmd) {
     line[len++] = (char)c;
   }
 }
-static SerialCmds pollSerial() {
+// ---------------- OpenTouchDeck probe ----------------
+// OpenTouchDeck's app looks for its decks by sending a link-v1 "hello" frame to serial ports
+// (schema/protocol/link-v1.md in github.com/Duresa7/OpenTouchDeck). A frame is 0xC0, body, 0xC0,
+// with 0xC0 and 0xDB inside the body sent as DB DC and DB DD. Body: ver 1, type 1 (message), seq,
+// flags (0 request, 1 response), u16le payload length, JSON payload, u16le CRC-16/CCITT-FALSE of
+// all bytes before it. We answer {"m":"hello"} with a valid hello reply whose product is
+// "l400-remote", so OpenTouchDeck sees another firmware here and doesn't offer to install over it.
+// Nobody types 0xC0, so after one everything is frame data until the line has been quiet for
+// 500 ms, even bytes a deck would take as text. Binary never reaches the one-letter commands:
+// a probe, or any other program's framing, can't START or STOP the belt.
+enum class Rx : uint8_t { Text, Frame, Escape };
+static Rx rxState = Rx::Text;
+static uint8_t rxBody[64];  // a hello request is 21 bytes; longer frames are read and dropped
+static size_t rxLen = 0;
+static bool rxBad = false;  // overflow or bad escape: the frame is dropped
+static uint32_t rxLastMs = 0;
+
+static uint16_t crc16(const uint8_t *p, size_t n) {  // CRC-16/CCITT-FALSE
+  uint16_t crc = 0xFFFF;
+  while (n--) {
+    crc ^= (uint16_t)(*p++ << 8);
+    for (int i = 0; i < 8; i++) crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+  }
+  return crc;
+}
+
+// True when the JSON payload's "m" is `want`.
+static bool messageIs(const uint8_t *p, size_t n, const char *want) {
+  size_t w = strlen(want);
+  for (size_t i = 0; i + 3 <= n; i++) {
+    if (p[i] != '"' || p[i + 1] != 'm' || p[i + 2] != '"') continue;
+    size_t j = i + 3;
+    while (j < n && p[j] == ' ') j++;
+    if (j >= n || p[j] != ':') continue;
+    for (j++; j < n && p[j] == ' '; j++) {}
+    return j + w + 2 <= n && p[j] == '"' && memcmp(p + j + 1, want, w) == 0 && p[j + 1 + w] == '"';
+  }
+  return false;
+}
+
+// The reply carries every field of OpenTouchDeck's hello, so its parser accepts it unchanged:
+// sinks, recovery and layout are fixed values, elf_sha256 and running describe this build.
+static void sendHello(uint8_t seq) {
+  static const size_t MAX_JSON = 320;
+  char sha[65] = "";
+  esp_app_get_elf_sha256(sha, sizeof sha);
+  const esp_partition_t *part = esp_ota_get_running_partition();
+  uint8_t body[6 + MAX_JSON + 2];
+  int n = snprintf((char *)body + 6, MAX_JSON,
+                   "{\"m\":\"hello\",\"ok\":true,\"product\":\"l400-remote\",\"proto\":1,\"version\":\"%s\","
+                   "\"board\":\"%s\",\"elf_sha256\":\"%s\",\"running\":\"%s\",\"sinks\":[],\"recovery\":false,"
+                   "\"layout\":\"none\"}",
+                   L400_VERSION, BOARD_ID, sha, part ? part->label : "");
+  if (n <= 0 || (size_t)n >= MAX_JSON) return;
+  body[0] = 1;  // ver
+  body[1] = 1;  // message
+  body[2] = seq;
+  body[3] = 1;  // response
+  body[4] = (uint8_t)n;
+  body[5] = (uint8_t)(n >> 8);
+  uint16_t crc = crc16(body, 6 + n);
+  body[6 + n] = (uint8_t)crc;
+  body[7 + n] = (uint8_t)(crc >> 8);
+  uint8_t wire[sizeof body + 16];  // the JSON is ASCII, so only header and CRC bytes get escaped
+  size_t w = 0;
+  wire[w++] = 0xC0;
+  for (size_t i = 0; i < 8u + n && w + 3 <= sizeof wire; i++) {
+    if (body[i] == 0xC0 || body[i] == 0xDB) {
+      wire[w++] = 0xDB;
+      wire[w++] = body[i] == 0xC0 ? 0xDC : 0xDD;
+    } else {
+      wire[w++] = body[i];
+    }
+  }
+  wire[w++] = 0xC0;
+  Serial.write(wire, w);  // one write, so a log line can't land inside the frame
+}
+
+static void frameDone() {
+  // ver 1, message, request, a length that matches, and a good CRC.
+  if (rxLen < 8 || rxBody[0] != 1 || rxBody[1] != 1 || rxBody[3] != 0) return;
+  size_t len = rxBody[4] | (rxBody[5] << 8);
+  if (rxLen != len + 8) return;
+  uint16_t crc = rxBody[6 + len] | (rxBody[7 + len] << 8);
+  if (crc16(rxBody, 6 + len) == crc && messageIs(rxBody + 6, len, "hello")) sendHello(rxBody[2]);
+}
+
+static void frameOpen() {
+  rxState = Rx::Frame;
+  rxLen = 0;
+  rxBad = false;
+}
+
+static void serialByte(uint8_t c, uint32_t now, SerialCmds &cmd) {
+  rxLastMs = now;
+  if (rxState == Rx::Text) {
+    if (c == 0xC0) frameOpen();
+    else textByte(c, cmd);
+    return;
+  }
+  if (c == 0xC0) {  // ends the frame in progress (a dangling escape spoils it) and opens the next
+    if (rxState == Rx::Frame && !rxBad && rxLen > 0) frameDone();
+    frameOpen();
+    return;
+  }
+  if (rxState == Rx::Escape) {
+    rxState = Rx::Frame;
+    if (c == 0xDC) c = 0xC0;
+    else if (c == 0xDD) c = 0xDB;
+    else rxBad = true;
+  } else if (c == 0xDB) {
+    rxState = Rx::Escape;
+    return;
+  }
+  if (rxLen < sizeof rxBody) rxBody[rxLen++] = c;
+  else rxBad = true;
+}
+
+static SerialCmds pollSerial(uint32_t now) {
   SerialCmds cmd;
-  for (int budget = 256; budget > 0 && Serial.available() > 0; budget--) textByte((uint8_t)Serial.read(), cmd);
+  // Back to text once the line has been quiet for 500 ms. Only when nothing is waiting: after a
+  // long connect, the rest of a frame is still in the buffer.
+  if (rxState != Rx::Text && Serial.available() <= 0 && now - rxLastMs > 500) rxState = Rx::Text;
+  for (int budget = 256; budget > 0 && Serial.available() > 0; budget--) serialByte((uint8_t)Serial.read(), now, cmd);
   return cmd;
 }
 
@@ -432,7 +555,7 @@ void loop() {
   uint32_t now = millis();
   // Read the port even while searching. Commands typed then are dropped, not saved up for later:
   // a queued 'g' must not start the belt the moment the treadmill connects.
-  SerialCmds serialCmd = pollSerial();
+  SerialCmds serialCmd = pollSerial(now);
 
   if (!connected) {
     digitalWrite(PIN_LED, (now / 150) % 2);  // fast blink = searching
