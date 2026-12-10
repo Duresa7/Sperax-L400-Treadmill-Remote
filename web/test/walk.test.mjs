@@ -1,7 +1,7 @@
 // Run: npm test
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PRESETS, presetValue, readPresets, presetRaw, WalkTimer, timerGoal, M_PER, WARN_S, COOLDOWN_S } from '../walk.js';
+import { DEFAULT_PRESETS, presetValue, readPresets, presetRaw, WalkTimer, timerGoal, M_PER, WARN_S, COOLDOWN_S, estimateKcal, weightKg, KG_PER_LB } from '../walk.js';
 import { describeSpeedRange, Remote, SimTreadmill, cmd } from '../ftms.js';
 
 const L400 = describeSpeedRange({ min: 60, max: 380, step: 10 });   // 0.6-3.8 mph
@@ -225,4 +225,35 @@ test('the walk timer stops a simulated treadmill after the cool-down', async t =
   await run(8000);
   assert.equal(sim.state, 'idle');
   sim.close();
+});
+
+// ---------------- Calorie estimate ----------------
+
+test('calories follow the ACSM walking equation', () => {
+  // 3.0 mph for 30 minutes at 70 kg: 80.4672 m/min, VO2 = 0.1 x 80.4672 + 3.5 = 11.54672 ml/kg/min,
+  // 11.54672 x 70 / 200 = 4.041352 kcal/min, x 30 min = 121.24056 kcal.
+  const kcal = estimateKcal({ distanceM: 1.5 * M_PER.mi, durationS: 1800, kg: 70 });
+  assert.ok(Math.abs(kcal - 121.24056) < 1e-9, String(kcal));
+  // Speed is linear in it, so a walk at changing speeds adds up the same as minute by minute.
+  const split = estimateKcal({ distanceM: 600, durationS: 600, kg: 80 }) + estimateKcal({ distanceM: 1200, durationS: 900, kg: 80 });
+  assert.ok(Math.abs(estimateKcal({ distanceM: 1800, durationS: 1500, kg: 80 }) - split) < 1e-9);
+  // Standing still still burns the resting 3.5 ml/kg/min.
+  assert.ok(Math.abs(estimateKcal({ distanceM: 0, durationS: 60, kg: 100 }) - 1.75) < 1e-9);
+});
+
+test('no weight or no belt time estimates nothing', () => {
+  assert.equal(estimateKcal({ distanceM: 500, durationS: 300, kg: null }), 0);
+  assert.equal(estimateKcal({ distanceM: 500, durationS: 300, kg: 0 }), 0);
+  assert.equal(estimateKcal({ distanceM: 500, durationS: 0, kg: 70 }), 0);
+  assert.ok(estimateKcal({ distanceM: -5, durationS: 60, kg: 70 }) > 0, 'a negative distance counts as none');
+});
+
+test('weight is entered in lb or kg and kept in a sane range', () => {
+  assert.equal(weightKg(70, 'kg'), 70);
+  assert.equal(weightKg(' 70 ', 'kg'), 70);
+  assert.ok(Math.abs(weightKg(154, 'lb') - 154 * KG_PER_LB) < 1e-12);
+  assert.ok(Math.abs(weightKg(154, 'lb') - 69.853) < 1e-3);
+  for (const [v, u] of [[20, 'kg'], [301, 'kg'], [54, 'lb'], [661, 'lb'], ['', 'kg'], ['abc', 'kg'], [NaN, 'kg'], [Infinity, 'lb'], [70, 'stone'], [70, undefined]]) {
+    assert.equal(weightKg(v, u), null, `${v} ${u}`);
+  }
 });

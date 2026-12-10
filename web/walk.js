@@ -1,4 +1,4 @@
-// Walk tools for the browser remote: speed presets and the walk timer.
+// Walk tools for the browser remote: speed presets, the walk timer and the calorie estimate.
 //
 // Plain logic: no DOM, no storage, no Bluetooth. remote.js wires it to the page and the settings, and
 // the timer acts on the belt only through the Remote's own setTarget() and stop(), so every speed it
@@ -27,6 +27,31 @@ export function readPresets(v) {
 
 /** The target a preset sets on this treadmill: in its unit, on its step grid, inside its range. */
 export const presetRaw = (value, unit, range) => snapRaw(rawFrom(value, unit, range.unit), range);
+
+// ---------------- Calorie estimate ----------------
+
+export const KG_PER_LB = 0.45359237;
+export const WEIGHT_LIMITS = Object.freeze({ kg: { lo: 25, hi: 300 }, lb: { lo: 55, hi: 660 } });
+
+/** Body weight from what the user typed, in kg; null if it isn't a number in WEIGHT_LIMITS for its unit. */
+export function weightKg(value, unit) {
+  const v = typeof value === 'string' ? Number(value.trim() || NaN) : value;
+  const lim = WEIGHT_LIMITS[unit];
+  if (!lim || !Number.isFinite(v) || v < lim.lo || v > lim.hi) return null;
+  return unit === 'lb' ? v * KG_PER_LB : v;
+}
+
+/**
+ * Estimated kcal for a walk: the ACSM walking equation, with no incline.
+ *   VO2 (ml/kg/min) = 0.1 x speed (m/min) + 3.5,   kcal/min = VO2 x kg / 200
+ * Speed is linear in it, so over a walk it adds up exactly to
+ *   kcal = kg / 200 x (0.1 x metres + 3.5 x minutes)
+ * using the belt's distance and belt time (pauses excluded). Only an estimate: it's shown as one.
+ */
+export function estimateKcal({ distanceM, durationS, kg }) {
+  if (!(kg > 0) || !(durationS > 0)) return 0;
+  return kg / 200 * (0.1 * Math.max(0, distanceM) + 3.5 * durationS / 60);
+}
 
 // ---------------- Walk timer ----------------
 
