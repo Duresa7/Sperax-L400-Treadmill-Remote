@@ -2,7 +2,7 @@
 import { NAME_PREFIX, UUID, cmd, Remote, SimTreadmill, SIM_PROFILES, parseSpeedRange, fmtMph, fmtSpeed, fmtTime, fmtDistance, speedIn, hex } from './ftms.js';
 import { HistoryStore, HistoryView, WalkRecorder, STORAGE_KEY } from './history.js';
 import { Settings, SETTINGS_KEY } from './settings.js';
-import { readPresets, presetRaw, presetValue } from './walk.js';
+import { readPresets, presetRaw, presetValue, WalkTimer, timerGoal, TIMER_LIMITS, EXTEND_S, COOLDOWN_S, WARN_S, M_PER } from './walk.js';
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -66,6 +66,7 @@ function bleWrite(bytes, label) {
 
 function newRemote(write) {
   recorder.finish();                              // a walk never spans two remotes
+  timer.reset();
   remote = new Remote({ write, log });
   return remote;
 }
@@ -138,6 +139,7 @@ async function disconnect() {
   if (mode === 'ble' && device?.gatt.connected) device.gatt.disconnect();
   stopDemo();
   recorder.finish();                              // save the walk now: the remote is going away
+  timer.reset();
   mode = null; cp = null; keepAwake(false);
   showButtons();
 }
@@ -249,8 +251,88 @@ function renderPresets() {
   for (const el of document.querySelectorAll('.dunit')) el.textContent = unit;
 }
 
+// ---------------- Walk timer ----------------
+let audio = null, timerDone = '';
+/** Sound needs a user gesture first: called when the timer is set. */
+function unlockAudio() {
+  try { audio ??= new AudioContext(); audio.resume().catch(() => {}); } catch { audio = null; }
+}
+/** Three short beeps for the warning, if the browser allows sound. The banner shows either way. */
+function beep() {
+  if (!audio) return;
+  try {
+    const t0 = audio.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = 880; g.gain.value = 0.2;
+      o.connect(g).connect(audio.destination);
+      o.start(t0 + i * 0.3); o.stop(t0 + i * 0.3 + 0.15);
+    }
+  } catch { /* no sound */ }
+}
+const timer = new WalkTimer({ onWarn: beep, onDone: () => { timerDone = `The walk timer stopped the belt at ${fmtTime(remote.elapsedS)}.`; } });
+/** The open walk, as the timer counts it. */
+const walkNow = () => ({ s: remote.elapsedS, m: remote.distanceM, running: remote.running, paused: false, speedRaw: remote.speedRaw });
+const distUnit = () => (displayUnit() === 'km/h' ? 'km' : 'mi');
+const DIST_NAME = { mi: 'miles', km: 'km' };
+
+function setTimer(e) {
+  e.preventDefault();
+  unlockAudio();
+  const unit = $('timerUnit').value === 'min' ? 'min' : distUnit();
+  const goal = timerGoal($('timerN').value, unit);
+  if (!goal) {
+    const lim = TIMER_LIMITS[unit];
+    $('timerNote').textContent = `Enter ${lim.lo} to ${lim.hi} ${unit === 'min' ? 'minutes' : DIST_NAME[unit]}.`;
+    $('timerNote').classList.add('bad');
+    return;
+  }
+  timerDone = '';
+  timer.set(goal, remote ? walkNow() : { s: 0, m: 0, running: false, paused: false });
+  settings.set('timer', { n: Number($('timerN').value), unit: $('timerUnit').value });
+  renderTimer();
+}
+const extendBy = () => (timer.goal?.kind === 'distance' ? 0.5 * M_PER[distUnit()] : EXTEND_S);
+function extendTimer() { if (remote) timer.extend(extendBy(), remote); renderTimer(); }
+function cancelTimer() { if (remote) timer.cancel(remote); else timer.reset(); renderTimer(); }
+
+function renderTimer() {
+  const on = timer.on, w = remote ? walkNow() : null, range = remote?.speedRange;
+  $('timerForm').hidden = on;
+  $('timerOn').hidden = !on;
+  $('timerUnit').options[1].textContent = DIST_NAME[distUnit()];
+  const note = $('timerNote');
+  note.classList.remove('bad');
+  if (!on) note.textContent = timerDone || `Warns ${WARN_S} s ahead, then slows to the lowest speed for ${COOLDOWN_S / 60} minute before STOP.`;
+  else note.textContent = 'Cancel it any time. STOP always works.';
+  const left = on && w ? timer.left(w) : null;
+  if (on) {
+    const g = timer.goal, du = displayUnit();
+    $('timerText').textContent = !left
+      ? `Stops ${g.kind === 'time' ? `${g.s / 60} min` : fmtDistance(g.m, du)} after START`
+      : g.kind === 'time' ? `Stops at ${fmtTime(timer.end)} · ${fmtTime(left.s)} left`
+        : `Stops at ${fmtDistance(timer.end, du)} · ${fmtDistance(left.m, du)} left`;
+  }
+  const phase = timer.state, banner = phase === 'warning' || phase === 'cooldown';
+  $('timerBanner').classList.toggle('on', banner);
+  if (banner) {
+    const secs = timer.secondsLeft(w, range), when = secs === null ? 'soon' : `in ${fmtTime(Math.ceil(secs))}`;
+    const title = phase === 'warning' ? 'Cool-down soon.' : 'Cooling down.';
+    if ($('timerBannerTitle').textContent !== title) $('timerBannerTitle').textContent = title;
+    $('timerBannerLeft').textContent = phase === 'warning'
+      ? `Slowing to ${fmtSpeed(range.min, range.unit, displayUnit())} ${displayUnit()} ${when}, then STOP.`
+      : `The belt stops ${when}.`;
+    $('timerExtend').textContent = timer.goal.kind === 'distance' ? `+0.5 ${distUnit()}` : '+5 min';
+  }
+}
+{
+  const last = settings.get('timer');                // the last timer the user set, for convenience
+  if (last && Number.isFinite(last.n) && (last.unit === 'min' || last.unit === 'dist')) { $('timerN').value = String(last.n); $('timerUnit').value = last.unit; }
+}
+
 function render() {
   renderPresets();
+  renderTimer();
   if (!remote) return;
   const r = remote;
   const txt = mode === 'demo' ? `Demo · ${r.statusText()}` : r.statusText();
@@ -273,6 +355,7 @@ setInterval(async () => {
   if (!remote || ticking) return;
   ticking = true;
   try { await remote.tick(); } finally { ticking = false; }
+  timer.update(walkNow(), remote);
   render();
   recordWalk();
 }, 80);
@@ -285,6 +368,9 @@ $('start').addEventListener('click', () => remote?.start());      // needs a ful
 
 for (const [i, b] of presetButtons.entries()) b.addEventListener('click', () => remote?.setTarget(presetTarget(i)));
 $('presetEdit').addEventListener('click', editPresets);
+$('timerForm').addEventListener('submit', setTimer);
+$('timerExtend').addEventListener('click', extendTimer);
+for (const id of ['timerCancel', 'timerBannerCancel']) $(id).addEventListener('click', cancelTimer);
 $('presetForm').addEventListener('submit', savePresets);
 $('presetReset').addEventListener('click', resetPresets);
 $('settings').addEventListener('toggle', () => { if ($('settings').open) fillPresetForm(); });
@@ -321,6 +407,7 @@ $('demoUnit').onclick = switchDemoTreadmill;
 if (!navigator.bluetooth) { $('nobt').classList.add('on'); $('connect').disabled = true; }
 showButtons();
 renderPresets();
+renderTimer();
 const demoParam = new URLSearchParams(location.search).get('demo');
 if (demoParam !== null) {                                       // remote.html?demo, or ?demo=kmh
   if (demoParam in SIM_PROFILES) demoProfile = demoParam;
