@@ -45,6 +45,12 @@
       <div class="val"><div class="cap">Target</div><div id="target">0.6</div></div>
       <button class="big step" id="plus" type="button" aria-label="Faster">+</button>
     </div>
+    <div class="presets" role="group" aria-label="Speed presets">
+      <button class="preset" type="button" data-preset="0" aria-pressed="false">1.5</button>
+      <button class="preset" type="button" data-preset="1" aria-pressed="false">2.5</button>
+      <button class="preset" type="button" data-preset="2" aria-pressed="false">3.0</button>
+      <button class="preset edit" id="presetEdit" type="button">Edit</button>
+    </div>
     <div class="stats">
       <div><div class="cap">Time</div><div class="stat" id="time">0:00</div></div>
       <div><div class="cap">Distance</div><div class="stat" id="dist">0.00 mi</div></div>
@@ -67,7 +73,26 @@
   Speeds are <span class="unit">mph</span> (<span class="rangeText">0.6–3.8</span>). The treadmill's power switch is always the emergency stop: keep it within reach.
 </p>
 
-<details class="card history" id="history">
+<details class="card panel" id="settings">
+  <summary><span class="cap">Settings</span></summary>
+  <div class="hbody">
+    <form id="presetForm" novalidate>
+      <fieldset>
+        <legend>Speed presets (<span class="dunit">mph</span>)</legend>
+        <div class="hactions">
+          <input class="num" id="preset0" type="number" inputmode="decimal" step="0.1" min="0.1" max="30" aria-label="Preset 1">
+          <input class="num" id="preset1" type="number" inputmode="decimal" step="0.1" min="0.1" max="30" aria-label="Preset 2">
+          <input class="num" id="preset2" type="number" inputmode="decimal" step="0.1" min="0.1" max="30" aria-label="Preset 3">
+          <button class="hbtn" type="submit">Save presets</button>
+          <button class="hbtn" id="presetReset" type="button">Use defaults</button>
+        </div>
+        <p class="pnote" id="presetNote" aria-live="polite"></p>
+      </fieldset>
+    </form>
+  </div>
+</details>
+
+<details class="card panel history" id="history">
   <summary><span class="cap">Past walks</span> <span id="historyCount"></span></summary>
   <div class="hbody">
     <p id="historyNote"></p>
