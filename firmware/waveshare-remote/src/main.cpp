@@ -154,7 +154,7 @@ static const uint32_t SCAN_WINDOW_MS = 1500, CONNECT_RETRY_MS = 500;
 static std::atomic<bool> scanHit{false};  // set once scanAddr/scanName hold a treadmill
 static NimBLEAddress scanAddr;
 static char scanName[32];
-static std::atomic<uint16_t> scanSeen{0};  // advertisers seen, for the "Searching" log
+static std::atomic<uint32_t> scanSeen{0};  // advertisers seen, for the "Searching" log
 static uint32_t nextScanMs = 0;
 
 class ScanCB : public NimBLEScanCallbacks {
