@@ -59,7 +59,8 @@ function recordWalk() {
   if (!mode || !remote) return;
   if (!recorder.open) walkMode = mode;
   recorder.unit = remote.speedRange.unit === 'km/h' ? 'km' : 'mi';   // record in the treadmill's own unit
-  recorder.observe(remote);
+  const r = remote;   // the walk's totals, which keep counting across a pause
+  recorder.observe({ connected: r.connected, running: r.running, lost: r.lost, paused: r.paused, distanceM: r.walkM, elapsedS: r.walkS });
 }
 // Hidden pages may never come back (closed tab, killed app): save the open walk now, keep it open.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') recorder.checkpoint(); });
@@ -130,6 +131,18 @@ async function onGattDisconnected() {
   }
 }
 
+// How each treadmill pauses ('pause': 08 02 works, 'stop': it needs STOP), by Bluetooth name, so PAUSE
+// on a treadmill that ignores 08 02 doesn't wait 3 s every time.
+const PAUSE_PATHS = ['pause', 'stop'];
+function pausePathFor(name) {
+  const v = settings.get('pausePath');
+  return v && typeof v === 'object' && PAUSE_PATHS.includes(v[name]) ? v[name] : null;
+}
+function savePausePath(name, path) {
+  const v = settings.get('pausePath');
+  settings.set('pausePath', { ...(v && typeof v === 'object' ? v : {}), [name]: path });
+}
+
 async function connectBle() {
   try {
     device = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: NAME_PREFIX }], optionalServices: [UUID.service] });
@@ -137,6 +150,9 @@ async function connectBle() {
   stopDemo();
   mode = 'ble'; manualDisconnect = false;
   newRemote(bleWrite);
+  const name = device.name || 'treadmill';
+  remote.pausePath = pausePathFor(name);
+  remote.onPausePath = path => savePausePath(name, path);
   device.addEventListener('gattserverdisconnected', onGattDisconnected);
   setStatus('Connecting…', '');
   try { await openGatt(); }
@@ -150,7 +166,7 @@ async function connectBle() {
 
 async function disconnect() {
   manualDisconnect = true;
-  if (mode === 'ble' && remote?.running) await remote.stop();   // never leave the belt running unattended
+  if (mode === 'ble' && (remote?.running || remote?.paused)) await remote.stop();   // never leave the belt running (or paused) unattended
   if (mode === 'ble' && device?.gatt.connected) device.gatt.disconnect();
   stopDemo();
   recorder.finish();                              // save the walk now: the remote is going away
@@ -285,9 +301,9 @@ function beep() {
     }
   } catch { /* no sound */ }
 }
-const timer = new WalkTimer({ onWarn: beep, onDone: () => { timerDone = `The walk timer stopped the belt at ${fmtTime(remote.elapsedS)}.`; } });
-/** The open walk, as the timer counts it. */
-const walkNow = () => ({ s: remote.elapsedS, m: remote.distanceM, running: remote.running, paused: false, speedRaw: remote.speedRaw });
+const timer = new WalkTimer({ onWarn: beep, onDone: () => { timerDone = `The walk timer stopped the belt at ${fmtTime(remote.walkS)}.`; } });
+/** The open walk, as the timer counts it: belt time and distance, across pauses. */
+const walkNow = () => ({ s: remote.walkS, m: remote.walkM, running: remote.running, paused: remote.paused, speedRaw: remote.speedRaw });
 const distUnit = () => (displayUnit() === 'km/h' ? 'km' : 'mi');
 const DIST_NAME = { mi: 'miles', km: 'km' };
 
@@ -364,6 +380,15 @@ function confirmKeyStart() {
 }
 function hideKeyConfirm() { keyConfirmUntil = 0; $('keyConfirm').classList.remove('on'); }
 
+const START_LABEL = { start: 'START', pause: 'PAUSE', pausing: 'PAUSING…', resume: 'RESUME' };
+/** What the START button does now. */
+function startState(r) {
+  if (!r.connected) return 'start';
+  if (r.pausing) return 'pausing';
+  if (r.paused) return 'resume';
+  return r.running ? 'pause' : 'start';
+}
+
 function render() {
   if (keyConfirmUntil && (Date.now() > keyConfirmUntil || !canStart())) hideKeyConfirm();
   renderUnits();
@@ -378,13 +403,16 @@ function render() {
   const range = r.speedRange, nu = range.unit;
   $('speed').textContent = r.connected ? fmtSpeed(r.speedRaw, nu, du) : '--';
   $('target').textContent = fmtSpeed(r.target, nu, du);
-  $('time').textContent = fmtTime(r.elapsedS);
-  $('dist').textContent = fmtDistance(r.distanceM, du);
+  $('time').textContent = fmtTime(r.walkS);
+  $('dist').textContent = fmtDistance(r.walkM, du);
   for (const el of document.querySelectorAll('.rangeText')) el.textContent = `${fmtSpeed(range.min, nu, du)}–${fmtSpeed(range.max, nu, du)}`;
   for (const el of document.querySelectorAll('.nativeRange')) el.textContent = `${fmtMph(range.min)}–${fmtMph(range.max)}`;
   $('rangeWarn').classList.toggle('on', !!mode && range.unusual);
-  $('start').disabled = !r.connected || r.running;
-  $('start').textContent = r.running ? 'RUNNING' : 'START';
+  // START turns into PAUSE while the belt runs, and RESUME while paused. STOP never moves.
+  const b = $('start'), state = startState(r);
+  b.dataset.state = state;
+  b.textContent = START_LABEL[state];
+  b.disabled = !r.connected || state === 'pausing' || (state === 'resume' && r.running);
   $('lost').classList.toggle('on', r.lost && !r.connected);
 }
 
@@ -402,7 +430,10 @@ setInterval(async () => {
 function doStop() { hideKeyConfirm(); if (remote) remote.stop(); }
 $('stop').addEventListener('pointerdown', doStop);                // fires on touch-down: fastest
 $('stop').addEventListener('keydown', e => { if (e.key === 'Enter') doStop(); });
-$('start').addEventListener('click', () => remote?.start());      // needs a full tap
+$('start').addEventListener('click', () => {                      // needs a full tap
+  if (!remote) return;
+  if (startState(remote) === 'pause') remote.pause(); else remote.start();
+});
 
 for (const [i, b] of presetButtons.entries()) b.addEventListener('click', () => remote?.setTarget(presetTarget(i)));
 for (const b of unitButtons) b.addEventListener('click', () => chooseUnit(b.dataset.unit));
