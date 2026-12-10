@@ -454,7 +454,6 @@ static void updateUi(uint32_t now) {
 // ---------------- Setup / loop ----------------
 void setup() {
   Serial.begin(115200);
-  delay(200);
   Serial.println("\nL400 BLE remote (Waveshare 5B)");
 
   Board *board = new Board();
