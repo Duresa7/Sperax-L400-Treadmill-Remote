@@ -25,7 +25,7 @@ LAUNCHER = ["Start L400 Remote.cmd", "Start L400 Remote.command", "serve.ps1", "
 EXECUTABLE = {"Start L400 Remote.command"}
 APP = [
     "index.html", "remote.html", "remote.css", "icon.svg", "install.html",
-    "remote.js", "ftms.js", "history.js", "settings.js",
+    "remote.js", "ftms.js", "history.js", "settings.js", "walk.js",
 ]
 
 
