@@ -10,7 +10,8 @@ The L400 speaks the standard Bluetooth **Fitness Machine Service (FTMS, 0x1826)*
 | 2. Request Control | `00` | `80 00 04` "failed", **but it's required**: without it, START is ignored |
 | 3. Start | `07` | `80 07 01`, then status `04`, about 3.5 s countdown, belt at 0.6 mph |
 | Set speed | `02 <u16 LE>` | `80 02 01` |
-| Stop | `08 01` | `80 08 01`, status `02 01`, ramps down, then status `01` |
+| Stop | `08 01` | `80 08 01`, status `02 01`, ramps down, a last Treadmill Data at 0, then status `01` |
+| Pause (browser remote) | `08 02` | **Not yet verified on the L400.** The spec says `80 08 01`, then status `02 02`. See *Pause* below for the fallback. |
 
 - **Speed units are 0.01 mph** on the L400 (the spec says 0.01 km/h). The Supported Speed Range reads 60–380, i.e. 0.6–3.8 mph, matching the manual.
 - **Every remote reads Supported Speed Range (`0x2AD4`) on connect** (read only): three u16 LE values, min/max/step. 60–380 is taken as the L400's mph firmware. Any other range is taken as km/h, as the spec says, and the remote shows an "unusual speed range" warning asking the user to check the treadmill's display and send a treadmill report. A failed or nonsensical read (short, zero min, max ≤ min, zero step) keeps 60/380/10. Steps below 10 (0.1) are rounded up to 10.
@@ -45,6 +46,17 @@ Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
   `product`, `version` and `board` identify the remote. The other fields are there because OpenTouchDeck's hello parser needs them: with them, even released versions parse the reply and report the board as other firmware with product `l400-remote`. [OpenTouchDeck#513](https://github.com/Duresa7/OpenTouchDeck/issues/513) changes what OpenTouchDeck then offers. `elf_sha256` and `running` describe the running build; `sinks`, `recovery` and `layout` are fixed. Other frames get no reply.
 - **Binary never reaches the commands.** Nobody types `0xC0`, so after one, every byte is frame data until the line has been quiet for 500 ms. That includes bytes an OpenTouchDeck deck would read as text. A probe, or any other program's framing, can't send `g` or `s`.
 
+## Pause (browser remote)
+
+While the belt runs, START becomes **PAUSE**. `Remote.pause()` in [web/ftms.js](../web/ftms.js) handles it:
+
+1. It sends `08 02`. The belt counts as paused once a "stopped/paused" status (`02 xx`) arrives or Treadmill Data shows it more than one step below the speed it had (or was heading for).
+2. If the treadmill answers anything but `0x01`, or the belt hasn't slowed within 3 s (`PAUSE_CONFIRM_MS`), it sends **STOP `08 01` instead** and still keeps the walk open.
+3. **RESUME** sends START `07` and the walk carries on. The time, distance and history record continue. Treadmills restart their counters after a STOP, so `walkS`/`walkM` add up what came before. The target is sent again once the belt moves.
+4. The way that worked is remembered on the device (`pausePath` setting, by Bluetooth name). A treadmill that needs STOP gets it at once next time, with no 3 s wait.
+
+STOP always ends the walk, paused or not. While paused or pausing, speed changes wait for RESUME. Replies to `08 xx` are matched to what they answer, so a refused PAUSE is never read as "STOP: already stopped". Losing the link during a PAUSE still sends STOP on reconnect, and disconnecting STOPs a paused belt. The demo can model a treadmill that pauses and one that ignores `08 02` (**Simulate: pause ignored**, or `remote.html?demo&pause=ignored`). Unit tests also cover one that rejects it (`&pause=rejected`). **The real L400's answer to `08 02` still has to be checked on the belt, with the maintainer present.**
+
 ## Presets and the walk timer (browser remote)
 
 [web/walk.js](../web/walk.js) holds the logic, with no DOM or storage, unit-tested in `web/test/walk.test.mjs`. Both only act through the Remote's `setTarget()` and `stop()`, so the range clamp always applies.
@@ -64,7 +76,7 @@ Both firmwares (`firmware/*/src/main.cpp`) work the same way here.
 
 ## Settings (browser remote)
 
-[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets`, `timer` (the last timer set) and `units`. Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
+[web/settings.js](../web/settings.js) keeps the remote's preferences in one JSON object under the `localStorage` key `l400.settings.v1`: `presets`, `timer` (the last timer set), `units` and `pausePath` (how each treadmill pauses, by Bluetooth name). Like the history, every access is in try/catch and settings fall back to memory for the visit. A save re-reads storage first, so two tabs don't undo each other. Whoever reads a setting checks it and falls back to the default.
 
 ## Walk history (browser remote)
 
@@ -112,7 +124,7 @@ Run the browser remote from the repo: double-click `launcher/Start L400 Remote.c
 
 [.github/workflows/ci.yml](../.github/workflows/ci.yml) runs on every push to `main`, every pull request and every `v*` tag. Changes that only touch Markdown, `docs/`, `recon/` or issue forms skip it, except `web/HEADERS.md`, which ships in the web bundle. Tags always run. To run it by hand: Actions → CI → Run workflow.
 
-1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, the keyboard (real key presses with focus on other controls), presets, the units toggle, the walk timer, walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
+1. **Browser remote:** ESLint, unit tests (`node --test`), and an end-to-end run of the demo in headless Chrome: start, speed, link loss, auto-STOP, the keyboard (real key presses with focus on other controls), presets, the units toggle, the walk timer, pause and resume (a treadmill that pauses and one that ignores PAUSE), walk history (list, CSV, Delete all), and blocked storage. Throughout, STOP must not move, must stay on screen, and nothing may cover it, at desktop size and at phone size (390×844), including with panels open and the page scrolled. The demo runs twice: from `web/`, and from the unzipped web bundle served under `/l400/` with the headers from `HEADERS.md` (`npm run e2e:bundle`), where any CSP violation fails it.
 2. **Python tools:** ruff + pytest (real packets from the L400 log, and the web bundle's contents and headers).
 3. **Firmware (both boards):** cppcheck (`pio check`, fails on medium/high), build, and package for the installer. The Waveshare job also builds the measurement build (`waveshare-5b-measure`, [firmware-measurements.md](firmware-measurements.md)) and keeps it as the `measure-waveshare-5b` artifact.
 4. **ESP-IDF prototype:** host tests for its remote logic and serial link with sanitizers, cppcheck, then the normal and measurement builds in the `espressif/idf:v6.1` container, packaged as the `prototype-waveshare-idf` artifact. The prototype and measurement images stay out of the bundle and releases.
@@ -126,5 +138,5 @@ To release: `git tag v0.2.0 && git push origin v0.2.0`. The firmware installer a
 - STOP must stay the biggest, always-visible control and act on touch-down. Its size is fixed. On desktop its column sticks to the top of the screen. On phones it's pinned to the bottom of the screen. Anything new goes inside the readout card as an overlay (like the timer banner and LINK LOST) or below it, never above or on top of STOP.
 - Never send START, or any speed above the device range, without a user action.
 - Keep the clamp to the range the treadmill reports, with 0.6–3.8 mph as the fallback.
-- Demo mode simulates the L400 (`remote.html?demo`) and a 1.0–6.0 km/h treadmill (`remote.html?demo=kmh`, or **Simulate a km/h treadmill**). Test range handling there, never on the belt. Add `&fast` to make the simulated time and distance count 10× faster (the countdown and speed ramps stay real-time), to see the walk timer to the end in seconds.
+- Demo mode simulates the L400 (`remote.html?demo`) and a 1.0–6.0 km/h treadmill (`remote.html?demo=kmh`, or **Simulate: km/h treadmill**). Test range handling there, never on the belt. Add `&fast` to make the simulated time and distance count 10× faster (the countdown and speed ramps stay real-time), to see the walk timer to the end in seconds.
 - Test with nobody on the belt and the power switch within reach.
