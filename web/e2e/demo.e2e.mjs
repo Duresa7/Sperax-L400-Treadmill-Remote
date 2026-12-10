@@ -9,6 +9,7 @@
 // outside /l400/, any missing file and any CSP violation. Needs Python (set PYTHON=path if not found).
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize, sep } from 'node:path';
@@ -61,7 +62,11 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 const profile = mkdtempSync(join(tmpdir(), 'l400-e2e-'));
-const port = 9400 + Math.floor(Math.random() * 400);
+const port = await new Promise((res, rej) => {
+  const s = createTcpServer();
+  s.once('error', rej);
+  s.listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => res(p)); });
+});
 const browser = spawn(findBrowser(), ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`,
   `--user-data-dir=${profile}`, '--window-size=1280,800', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
 // Keep the end of the browser's stderr, so a browser that never opens DevTools says why.
@@ -71,30 +76,42 @@ let browserExit = null;
 browser.on('exit', (code, signal) => { browserExit = signal ?? code; });
 
 const errors = [];
-let ws;
+let ws, id = 0;
 try {
-  let targets;
+  let page;
   // A cold CI runner can take well over 10 s to start Chrome, so allow 60 s. Don't stop when the spawned
   // process exits: on Windows msedge.exe hands off to another process and exits 0 straight away.
   const deadline = Date.now() + 60000;
-  while (!targets && Date.now() < deadline) {
-    try { targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json(); } catch { await sleep(200); }
+  while (!page && Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/json`);
+      const targets = res.ok ? await res.json() : null;
+      page = Array.isArray(targets) ? targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl) : null;
+    } catch { /* DevTools not ready yet */ }
+    if (!page) await sleep(200);
   }
-  if (!targets) {
+  if (!page) {
     throw new Error(`the browser didn't open DevTools on port ${port}` +
       ` within 60 s (spawned process ${browserExit === null ? 'still running' : `exited: ${browserExit}`})` + `\n--- browser stderr ---\n${browserLog}`);
   }
-  ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
-  await new Promise(r => ws.addEventListener('open', r));
-  let id = 0;
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res, rej) => { ws.addEventListener('open', res, { once: true }); ws.addEventListener('error', rej, { once: true }); });
   const pending = new Map();
+  ws.addEventListener('close', () => {
+    for (const [, rej] of pending.values()) rej(new Error('DevTools connection closed'));
+    pending.clear();
+  });
   ws.addEventListener('message', e => {
     const m = JSON.parse(e.data);
-    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    if (m.id && pending.has(m.id)) {
+      const [res, rej] = pending.get(m.id);
+      pending.delete(m.id);
+      if (m.error) rej(new Error(`DevTools ${m.error.message}`)); else res(m);
+    }
     if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
     if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map(a => a.value ?? a.description).join(' '));
   });
-  const send = (method, params = {}) => new Promise(r => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const send = (method, params = {}) => new Promise((res, rej) => { const i = ++id; pending.set(i, [res, rej]); ws.send(JSON.stringify({ id: i, method, params })); });
   const evaluate = async expr => (await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })).result.result.value;
   const ui = async () => JSON.parse(await evaluate(`JSON.stringify({
     status: document.getElementById('status').textContent,
@@ -167,23 +184,25 @@ try {
       catch { return 'blocked'; } })() })`));
   const saveWeight = (value, unit) => evaluate(`(() => { document.getElementById('weight').value = '${value}';
     document.getElementById('weightUnit').value = '${unit}'; document.getElementById('weightForm').requestSubmit(); })()`);
-  // Phone size on or off. Headless Chrome marks the page hidden when the device metrics change, and then
-  // throttles its timers to about once a second, which would slow the remote and the simulator to a crawl.
-  // Bringing it to the front makes it visible again.
-  const phoneSize = async on => {
-    if (on) await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-    else await send('Emulation.clearDeviceMetricsOverride');
+  // Explicit viewports so desktop checks run at a short laptop height (1280x660) on every machine,
+  // regardless of the host browser's default window chrome. Headless Chrome marks the page hidden when
+  // device metrics change, throttling its timers to ~1 Hz, so bring it to the front every time.
+  const DESKTOP = { width: 1280, height: 660, deviceScaleFactor: 1, mobile: false };
+  const PHONE = { width: 390, height: 844, deviceScaleFactor: 1, mobile: true };
+  const setViewport = async metrics => {
+    await send('Emulation.setDeviceMetricsOverride', metrics);
     await send('Page.bringToFront');
     await sleep(150);
     assert.equal(await evaluate('document.hidden'), false, 'the page must stay visible, or its timers are throttled');
   };
+  const phoneSize = on => setViewport(on ? PHONE : DESKTOP);
   const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   // STOP is where it was (`ref`), fully on screen, and on top: nothing covers its centre or its corners.
   const stopClear = async (label, ref) => {
     const r = await rect('#stop');
     if (ref) assert.deepEqual(r, ref, `STOP moved: ${label}`);
     const view = await evaluate('({ w: innerWidth, h: innerHeight })');
-    assert.ok(r.top >= 0 && r.left >= 0 && r.bottom <= view.h && r.right <= view.w, `STOP off screen: ${label} ${JSON.stringify(r)}`);
+    assert.ok(r.top >= 0 && r.left >= 0 && r.bottom <= view.h && r.right <= view.w, `STOP off screen: ${label} ${JSON.stringify(r)} in ${JSON.stringify(view)}`);
     const hidden = await evaluate(`(() => { const r = document.getElementById('stop').getBoundingClientRect(), i = 20;
       return [[r.left + r.width / 2, r.top + r.height / 2], [r.left + i, r.top + i], [r.right - i, r.top + i], [r.left + i, r.bottom - i], [r.right - i, r.bottom - i]]
         .filter(([x, y]) => !document.elementFromPoint(x, y)?.closest('#stop')).length; })()`);
@@ -193,6 +212,7 @@ try {
 
   await send('Runtime.enable');
   await send('Page.enable');
+  await setViewport(DESKTOP);
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `document.addEventListener('securitypolicyviolation',
     e => console.error('CSP blocked', e.violatedDirective, e.blockedURI))` });
   await send('Page.navigate', { url: bundle ? `${base}${PREFIX}?demo` : `${base}/remote.html?demo` });
@@ -202,6 +222,11 @@ try {
   assert.equal(l400.unit, 'mph', 'the L400 range means mph');
   assert.equal(l400.rangeWarn, false, 'no range warning for the L400');
   const stopHome = await stopClear('demo connected');
+  // Narrow short desktop (header wraps onto two rows): STOP still fits without scrolling.
+  await setViewport({ width: 850, height: 600, deviceScaleFactor: 1, mobile: false });
+  await stopClear('narrow short desktop');
+  await setViewport(DESKTOP);
+  await stopClear('back to desktop', stopHome);
 
   for (let i = 0; i < 8; i++) await tap('#plus');            // preset 1.4 mph before starting
   await waitFor('preset shows 1.4', s => s.target === '1.4', 2000);
@@ -353,6 +378,7 @@ try {
   h = await history();
   assert.match(h.note, /Kept in this browser only/);
   assert.equal(h.count, 0);
+  await stopClear('after exit demo');
 
   await forgetUnitChoice();                                  // pages below start in each treadmill's own unit
   // ---- Walk timer, on a demo whose clock runs 10x: warning, +5 min, cancel, then cool-down at the minimum and STOP ----
@@ -363,13 +389,14 @@ try {
   assert.equal(tm.distUnit, 'miles');
   await setTimer('1');
   assert.match((await timerUi()).note, /Enter 2 to 600 minutes/, 'under 2 minutes is refused');
-  await setTimer('2');
-  assert.match((await timerUi()).text, /^Stops 2 min after START$/);
+  // 3 min (180 belt s = 18 s at 10x): the belt reaches 2.0 mph well before the 30 s warning window at 9 s.
+  await setTimer('3');
+  assert.match((await timerUi()).text, /^Stops 3 min after START$/);
   await tap('.preset[data-preset="1"]');                         // 2.0 (the presets edited above)
   await waitFor('preset target', s => s.target === '2.0', 2000);
   await tap('#start');
   await waitFor('running at the preset', s => s.running && s.speed >= 2, 12000);
-  tm = await waitFor('timer warning', x => x.banner, 8000, timerUi);
+  tm = await waitFor('timer warning', x => x.banner, 10000, timerUi);
   assert.match(tm.title, /Cool-down soon/);
   assert.match(tm.left, /Slowing to 0\.6 mph in \d:\d\d, then STOP/);
   assert.equal((await ui()).target, '2.0', 'the warning changes nothing on the belt');
@@ -443,7 +470,7 @@ try {
   ps = await waitFor('waiting for the belt to slow', s => s.button === 'PAUSING…', 1000);
   assert.ok(ps.running, 'still counts as running: the belt is moving');
   await stopClear('pausing', stopP);
-  await sleep(1500);
+  await sleep(1000);
   assert.equal((await ui()).paused, false, 'not paused before the 3 s are up');
   ps = await waitFor('fell back to STOP, walk kept', s => s.paused && s.button === 'RESUME', 4000);
   ps = await waitFor('belt stopped by the fallback', s => s.speed === 0, 6000);
@@ -530,6 +557,7 @@ try {
   assert.equal(kmh.target, '1.0', 'target starts at the reported minimum');
   assert.match(kmh.dist, / km$/);
   assert.equal(kmh.rangeWarn, true, 'unusual range warning is shown');
+  await stopClear('km/h demo with range warning');
   assert.equal((await timerUi()).distUnit, 'km', 'a km/h treadmill times distance in km');
   assert.equal(await unitPressed(), 'km/h', 'with no unit chosen, the treadmill\'s own unit is shown');
   // The presets saved on the L400 page carry over, converted to km/h and clamped to 1.0-6.0.
@@ -589,14 +617,16 @@ try {
   // Quit over DevTools. Edge on Windows hands off to another process at launch, so kill() alone
   // would leave a headless browser running after every run.
   if (ws?.readyState === WebSocket.OPEN) {
-    const gone = new Promise(r => ws.addEventListener('close', r));
-    ws.send(JSON.stringify({ id: 0, method: 'Browser.close' }));
+    const gone = new Promise(r => ws.addEventListener('close', r, { once: true }));
+    ws.send(JSON.stringify({ id: ++id, method: 'Browser.close' }));
     await Promise.race([gone, sleep(3000)]);
   }
   ws?.close();
   browser.kill();
   server.close();
-  await sleep(300);
-  try { rmSync(profile, { recursive: true, force: true }); } catch { /* browser may still hold files */ }
+  for (let i = 0; i < 5; i++) {
+    await sleep(200);
+    try { rmSync(profile, { recursive: true, force: true }); break; } catch { /* browser may still hold files */ }
+  }
   if (site.dir) rmSync(site.dir, { recursive: true, force: true });
 }
