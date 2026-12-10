@@ -15,6 +15,7 @@
 // loop() does all BLE work and pushes state to the screen under the LVGL lock.
 //
 // Serial (115200) also accepts: g=start  s=stop  +  -
+// and the line "id", which prints the identity line "L400-REMOTE <version> waveshare-5b".
 
 #include <Arduino.h>
 #include <NimBLEDevice.h>
@@ -285,8 +286,17 @@ static void adjustSpeed(int dir) {
   else if (running) applyTargetOnRun = true;
 }
 
-// ---------------- Serial commands ----------------
+// ---------------- Serial commands and identity ----------------
 // Everything waiting on the serial port is read every loop: g=start  s=stop  +  -
+// The line "id" prints the identity line, which is also printed at boot:
+//   L400-REMOTE <version> <board>      e.g. "L400-REMOTE 0.2.0 waveshare-5b"
+// Tools that look for this firmware on a serial port match "L400-REMOTE " at the start of a line.
+#ifndef L400_VERSION
+#define L400_VERSION "dev"  // firmware/version.py sets the real one
+#endif
+static const char *BOARD_ID = "waveshare-5b";
+static void printIdentity() { Serial.printf("L400-REMOTE %s %s\n", L400_VERSION, BOARD_ID); }
+
 struct SerialCmds {
   bool stop = false, start = false;
   int steps = 0;
@@ -298,6 +308,15 @@ static void textByte(uint8_t c, SerialCmds &cmd) {
     case '+': cmd.steps++; break;
     case '-': cmd.steps--; break;
     default: break;
+  }
+  static char line[8];  // a longer line is cut short, so it can't match "id"
+  static size_t len = 0;
+  if (c == '\r' || c == '\n') {
+    line[len] = '\0';
+    if (strcmp(line, "id") == 0) printIdentity();
+    len = 0;
+  } else if (len < sizeof line - 1) {
+    line[len++] = (char)c;
   }
 }
 static SerialCmds pollSerial() {
@@ -475,7 +494,8 @@ static void updateUi(uint32_t now) {
 // ---------------- Setup / loop ----------------
 void setup() {
   Serial.begin(115200);
-  Serial.println("\nL400 BLE remote (Waveshare 5B)");
+  Serial.println();
+  printIdentity();
 
   Board *board = new Board();
   board->init();
