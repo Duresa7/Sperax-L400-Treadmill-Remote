@@ -26,10 +26,10 @@ Every remote here has a big STOP button, limits speed to the range the treadmill
 
 | | Status |
 |---|---|
-| Lysole L400, Bluetooth name `SPERAX_L400_xxxxxx` (firmware V356, hardware V1.0.8) | The only treadmill tested |
+| Lysole L400, Bluetooth name `SPERAX_L400_xxxxxx` (firmware V356, hardware V1.0.8) | The only treadmill tested. Its speeds are in mph: the remote and the treadmill's display show the same number |
 | Waveshare ESP32-S3-Touch-LCD-5B remote | ✅ Start, speed 0.7–3.8 mph, and stop verified on the belt |
 | Laptop, Python script (Windows 11) | ✅ Start and stop verified on the belt |
-| Browser remote (Chrome/Edge) | Demo mode tested; same logic as the touchscreen, not yet run on the belt |
+| Browser remote (Edge, Windows 11) | ✅ Start, speed 2.0 mph, stop, and the automatic STOP after Bluetooth drops mid-walk verified on the belt. Android not tested yet |
 | Freenove ESP32-WROVER button remote | Builds and installs; not yet run on the belt |
 
 Other walking pads that use the standard Bluetooth fitness protocol (FTMS) may work, but speeds could be in km/h instead of mph: the remotes warn you when a treadmill's speed range doesn't look like the L400's. Tried it on your treadmill? [Tell us how it went](https://github.com/Duresa7/Sperax-L400-Treadmill-Remote/issues/new?template=treadmill-report.yml), good or bad.
